@@ -233,8 +233,8 @@ export default function LandingPageB2C() {
                     </div>
                     <div className="hero-title-line anim-fade">
                         <div className="hero-actions">
-                            <Link to="/signup" className="btn btn-primary btn-lg">Check Your Pet's Vaccine Schedule in 10 Seconds</Link>
-                            <span className="no-cc">Free · No credit card required</span>
+                            <Link to="/signup" className="btn btn-primary btn-lg">Create My Free Schedule</Link>
+                            <span className="no-cc">Create a free account to get started. No credit card required.</span>
                         </div>
                     </div>
                 </div>
