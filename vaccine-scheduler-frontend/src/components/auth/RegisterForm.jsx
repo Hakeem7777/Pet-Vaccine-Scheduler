@@ -11,9 +11,6 @@ function RegisterForm({ onSuccess }) {
     email: '',
     password: '',
     password_confirm: '',
-    first_name: '',
-    last_name: '',
-    phone: '',
     referral_code: '',
   });
 
@@ -166,10 +163,10 @@ function RegisterForm({ onSuccess }) {
         />
       </div>
 
-      <h2>Sign Up</h2>
+      <h2>Create Your Free Account</h2>
 
       <p className="auth-form-subtitle">
-        Join PetVaxCalendar to manage pet vaccinations easily and securely.
+        Once your account is set up, add your dog to create their vaccine schedule.
       </p>
 
       {errors.general && (
@@ -221,38 +218,6 @@ function RegisterForm({ onSuccess }) {
               {errors.email}
             </span>
           )}
-        </div>
-      </div>
-
-      <div className="form-row">
-        <div className="form-group">
-          <label htmlFor="first_name">
-            First name
-          </label>
-
-          <input
-            type="text"
-            id="first_name"
-            name="first_name"
-            placeholder="Enter your first name"
-            value={formData.first_name}
-            onChange={handleChange}
-          />
-        </div>
-
-        <div className="form-group">
-          <label htmlFor="last_name">
-            Last name
-          </label>
-
-          <input
-            type="text"
-            id="last_name"
-            name="last_name"
-            placeholder="Enter your last name"
-            value={formData.last_name}
-            onChange={handleChange}
-          />
         </div>
       </div>
 
@@ -369,27 +334,6 @@ function RegisterForm({ onSuccess }) {
 
       <div className="form-row">
         <div className="form-group">
-          <label htmlFor="phone">
-            Phone (optional)
-          </label>
-
-          <div className="input-phone-wrapper">
-            <span className="input-phone-prefix">
-              US
-            </span>
-
-            <input
-              type="tel"
-              id="phone"
-              name="phone"
-              placeholder="Enter your number"
-              value={formData.phone}
-              onChange={handleChange}
-            />
-          </div>
-        </div>
-
-        <div className="form-group">
           <label htmlFor="referral_code">
             Referral Code (optional)
           </label>
@@ -415,7 +359,7 @@ function RegisterForm({ onSuccess }) {
         className="btn btn-primary btn-full"
         disabled={isLoading}
       >
-        {isLoading ? 'Signing up...' : 'Sign Up'}
+        {isLoading ? 'Creating your account...' : 'Create Your Free Account'}
       </button>
 
       <p className="auth-link">
