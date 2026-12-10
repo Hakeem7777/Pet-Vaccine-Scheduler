@@ -240,21 +240,14 @@ export default function LandingPageB2C() {
                 </div>
                 <Link to="/signup" className="hero-visual perspective-container">
                     <div className="hero-mockup">
-                        <picture>
-                            <source
-                                type="image/webp"
-                                srcSet="/Images/landing_page/puppy-vaccine-reminder-480w.webp 480w, /Images/landing_page/puppy-vaccine-reminder-768w.webp 768w, /Images/landing_page/puppy-vaccine-reminder-1024w.webp 1024w, /Images/landing_page/puppy-vaccine-reminder-1440w.webp 1440w"
-                                sizes="(max-width: 991px) 80vw, 40vw"
-                            />
-                            <img
-                                src="/Images/landing_page/puppy-vaccine-reminder-1440w.jpg"
-                                alt="Puppy vaccine reminder – click to sign up"
-                                loading="eager"
-                                fetchPriority="high"
-                                width="1440"
-                                height="960"
-                            />
-                        </picture>
+                        <img
+                            src="/Images/landing_page/petvaxcalendar-hero-dashboard.png"
+                            alt="PetVaxCalendar personalized dog vaccine schedule dashboard showing upcoming and future vaccines"
+                            loading="eager"
+                            fetchPriority="high"
+                            width="1672"
+                            height="941"
+                        />
                     </div>
                 </Link>
                 </div>
