@@ -99,8 +99,8 @@ export default function PinterestLandingPage() {
                         </Link>
 
                         <p className="pinterest-no-card">
-                            Free · No credit card required
-                        </p>
+    Create a free account to get started. No credit card required.
+</p>
 
                     </div>
 
