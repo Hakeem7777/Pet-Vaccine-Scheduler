@@ -9,7 +9,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import { trackEvent } from '../../utils/analytics';
 
-function ScheduleView({ dogId, dogName, dog, onScheduleLoad, onVaccinationAdded, onExportReady }) {
+function ScheduleView({ dogId, dogName, dog, onScheduleLoad, onVaccinationAdded, onExportReady, onScheduleSummary, premiumOffer }) {
   const { isPro, canExportPdf, isPaid } = useAuth();
   const navigate = useNavigate();
   const [schedule, setSchedule] = useState(null);
@@ -87,6 +87,10 @@ function ScheduleView({ dogId, dogName, dog, onScheduleLoad, onVaccinationAdded,
     };
   }, [schedule, hideContraindicated]);
 
+  useEffect(() => {
+    onScheduleSummary?.(!isLoading && !error && filteredSchedule ? filteredSchedule.overdue.length : null);
+  }, [filteredSchedule, isLoading, error, onScheduleSummary]);
+
   const hasNoVaccines =
     filteredSchedule &&
     filteredSchedule.overdue.length === 0 &&
@@ -122,6 +126,10 @@ function ScheduleView({ dogId, dogName, dog, onScheduleLoad, onVaccinationAdded,
           <strong>{dogName}'s personalized vaccine schedule is ready!</strong>
           <p style={{ margin: '.4rem 0 0' }}>Review the recommended vaccinations below, add any past vaccination records and confirm timing with your veterinarian.</p>
         </div>
+      )}
+
+      {!isLoading && !error && schedule && (
+        <p className="pvc-dog-guidance">Past recommended dates are estimates based on the information available. Add previous vaccination records and review them with your veterinarian; missing records do not establish that a vaccine was missed.</p>
       )}
 
       <ExportModal
@@ -176,6 +184,8 @@ function ScheduleView({ dogId, dogName, dog, onScheduleLoad, onVaccinationAdded,
         </div>
       )}
 
+      {!isLoading && !error && schedule && premiumOffer}
+
       {isLoading ? (
         <div className="schedule-loading">
           <LoadingSpinner size="small" />
@@ -187,7 +197,7 @@ function ScheduleView({ dogId, dogName, dog, onScheduleLoad, onVaccinationAdded,
           <p>
             {hideContraindicated && schedule && (schedule.overdue.length > 0 || schedule.upcoming.length > 0 || schedule.future.length > 0)
               ? 'All remaining vaccines are contraindicated. Uncheck the filter above to see them.'
-              : 'All vaccinations are up to date!'}
+              : 'No scheduled doses to display. Confirm vaccination history with your veterinarian.'}
           </p>
         </div>
       ) : (
@@ -198,7 +208,7 @@ function ScheduleView({ dogId, dogName, dog, onScheduleLoad, onVaccinationAdded,
           transition={{ duration: 0.4 }}
         >
           <ScheduleCategory
-            title="Overdue"
+            title="Past scheduled dates — review records"
             items={filteredSchedule.overdue}
             type="overdue"
             dogId={dogId}
