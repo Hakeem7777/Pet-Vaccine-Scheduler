@@ -471,7 +471,7 @@ function PricingPage() {
         {/* Pro Care Plan */}
         <div className="pricing-card pricing-card--featured">
           <div className="pricing-card-badge">
-            Most Popular
+            Recommended Plan
           </div>
 
           <div className="pricing-card-header">
