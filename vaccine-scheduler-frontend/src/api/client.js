@@ -83,6 +83,7 @@ client.interceptors.response.use(
         // Cookie is sent automatically - no body needed
         await axios.post(`${API_BASE_URL}/auth/refresh/`, null, {
           withCredentials: true,
+          headers: { 'X-CSRFToken': getCSRFToken() || '' },
         });
 
         isRefreshing = false;
