@@ -65,7 +65,7 @@ function VaccinationList({ dogId, onUpdate, refreshKey }) {
   return (
     <div className="vaccination-list">
       <div className="vaccination-list-header">
-        <h3>History</h3>
+        <h3>Vaccination History</h3>
         <button className="btn btn-outline btn-sm" onClick={() => setShowAddModal(true)}>
           Add History +
         </button>
@@ -74,7 +74,10 @@ function VaccinationList({ dogId, onUpdate, refreshKey }) {
       {error && <div className="error-message">{error}</div>}
 
       {vaccinations.length === 0 ? (
-        <p className="no-vaccinations">No vaccination records yet.</p>
+        <div className="no-vaccinations">
+          <strong>{error ? 'Vaccination history unavailable' : 'No vaccination records yet'}</strong>
+          {!error && <><p>Has your dog already received vaccinations? Add previous records to improve the accuracy of your personalized schedule.</p><button type="button" className="btn btn-primary" onClick={() => setShowAddModal(true)}>+ Add Vaccination History</button></>}
+        </div>
       ) : (
         <div className="vaccination-cards">
           {vaccinations.map((vax) => (
