@@ -14,7 +14,7 @@ import Modal from '../components/common/Modal';
 import LoadingSpinner from '../components/common/LoadingSpinner';
 import PageTransition from '../components/common/PageTransition';
 import UpgradePrompt from '../components/subscription/UpgradePrompt';
-import { trackEventOnce } from '../utils/analytics';
+import { trackEventOnce, trackEvent } from '../utils/analytics';
 
 function DashboardPage() {
   const navigate = useNavigate();
@@ -103,7 +103,7 @@ function DashboardPage() {
         const createdDog = await addDog(formData);
         if (isFirstRegisteredDog && createdDog?.id) {
           setCompletedDog(createdDog);
-          try { window.gtag?.('event', 'dog_profile_created', { creation_method: 'manual' }); } catch {}
+          trackEvent('dog_profile_created', { creation_method: 'manual' });
         }
 
         // Track the first free schedule created by a registered free user.
