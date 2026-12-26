@@ -1,3 +1,4 @@
+import { trackEvent } from '../../utils/analytics';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import './FirstDogSuccess.css';
@@ -11,7 +12,7 @@ export default function FirstDogSuccess({ dog, onDismiss }) {
   }, []);
 
   function viewSchedule() {
-    try { window.gtag?.('event', 'view_schedule_clicked', { source: 'first_dog_success' }); } catch {}
+    trackEvent('view_schedule_clicked', { source: 'first_dog_success' });
     navigate('/dogs/' + dog.id);
   }
 
