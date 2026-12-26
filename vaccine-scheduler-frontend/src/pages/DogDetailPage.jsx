@@ -16,7 +16,7 @@ import LoadingSpinner from '../components/common/LoadingSpinner';
 import PageTransition from '../components/common/PageTransition';
 import { SEX_CHOICES } from '../utils/constants';
 import { MEDICAL_CONDITIONS, MEDICATION_CATALOG } from '../utils/medicalConstants';
-import { getDogImageUrl } from '../utils/breedImageUtils';
+import { getDogImageUrl, DEFAULT_DOG_IMAGE } from '../utils/breedImageUtils';
 import { formatDogAge } from '../utils/dateUtils';
 import { trackEvent } from '../utils/analytics';
 
@@ -164,7 +164,6 @@ function DogDetailPage() {
     trackEvent('pro_upgrade_click', {
       source: 'dog_schedule',
       feature: 'reminders',
-      dog_id: dogId,
     });
 
     navigate('/pricing?feature=reminders&source=dog_schedule');
@@ -175,7 +174,6 @@ function DogDetailPage() {
       trackEvent('pro_upgrade_click', {
         source: 'upload_document',
         feature: 'documents',
-        dog_id: dogId,
       });
 
       navigate('/pricing?feature=documents&source=upload_document');
@@ -245,7 +243,7 @@ function DogDetailPage() {
               <img
                 src={getDogImageUrl(dog)}
                 alt={dog.name}
-                onError={(e) => { e.target.src = '/Images/dog_icon.svg'; }}
+                onError={(e) => { if (e.currentTarget.getAttribute('src') !== DEFAULT_DOG_IMAGE) e.currentTarget.src = DEFAULT_DOG_IMAGE; }}
               />
             </div>
             <div className="dog-info-body">
@@ -311,54 +309,6 @@ function DogDetailPage() {
           </div>
         </div>
       </div>
-
-      {/* Pro Care upgrade prompt - authenticated free users only */}
-      {!isGuestDog && isAuthenticated && !isPaid && (
-        <section className="dog-pro-upgrade-card">
-          <div className="dog-pro-upgrade-content">
-            <div className="dog-pro-upgrade-icon" aria-hidden="true">
-              🔔
-            </div>
-
-            <div className="dog-pro-upgrade-copy">
-              <span className="dog-pro-upgrade-label">
-                PRO CARE
-              </span>
-
-              <h3>
-                Never miss {dog.name}&apos;s next vaccine
-              </h3>
-
-              <p>
-                Your personalized schedule is ready. Pro Care helps you stay
-                ahead of {nextVaccineName} with automatic reminders, calendar
-                sync, printable PDF reports, and more.
-              </p>
-
-              <div className="dog-pro-upgrade-benefits">
-                <span>✓ Automatic reminders</span>
-                <span>✓ Calendar sync</span>
-                <span>✓ PDF vaccine reports</span>
-                <span>✓ Multi-pet tracking</span>
-              </div>
-            </div>
-
-            <div className="dog-pro-upgrade-action">
-              <button
-                type="button"
-                className="btn btn-primary dog-pro-upgrade-btn"
-                onClick={handleProUpgradeClick}
-              >
-                Upgrade to Pro Care
-              </button>
-
-              <span className="dog-pro-upgrade-price">
-                $19.99/month · Cancel anytime
-              </span>
-            </div>
-          </div>
-        </section>
-      )}
 
       {/* Environment & Health Card */}
       {(dog.env_indoor_only || dog.env_dog_parks || dog.env_daycare_boarding || dog.env_travel_shows || dog.env_tick_exposure ||
@@ -454,17 +404,6 @@ function DogDetailPage() {
         </div>
       )}
 
-      {/* Documents Section (paid users only, not guest) */}
-      {!isGuestDog && (
-        <DogDocumentsSection
-          dogId={parseInt(dogId, 10)}
-          documents={dog.documents || []}
-          onDocumentsChange={() => {
-            fetchDog();
-          }}
-        />
-      )}
-
       <div className="dog-detail-content">
         <div className="schedule-section" data-tour="schedule-section">
           {isGuestDog ? (
@@ -501,6 +440,65 @@ function DogDetailPage() {
           )}
         </div>
       </div>
+
+      {/* Pro Care upgrade prompt - authenticated free users only */}
+      {!isGuestDog && isAuthenticated && !isPaid && (
+        <section className="dog-pro-upgrade-card">
+          <div className="dog-pro-upgrade-content">
+            <div className="dog-pro-upgrade-icon" aria-hidden="true">
+              🔔
+            </div>
+
+            <div className="dog-pro-upgrade-copy">
+              <span className="dog-pro-upgrade-label">
+                PRO CARE
+              </span>
+
+              <h3>
+                Never miss {dog.name}&apos;s next vaccine
+              </h3>
+
+              <p>
+                Pro Care helps you stay
+                ahead of {nextVaccineName} with automatic reminders, calendar
+                sync, printable PDF reports, and more.
+              </p>
+
+              <div className="dog-pro-upgrade-benefits">
+                <span>✓ Automatic reminders</span>
+                <span>✓ Calendar sync</span>
+                <span>✓ PDF vaccine reports</span>
+                <span>✓ Multi-pet tracking</span>
+              </div>
+            </div>
+
+            <div className="dog-pro-upgrade-action">
+              <button
+                type="button"
+                className="btn btn-primary dog-pro-upgrade-btn"
+                onClick={handleProUpgradeClick}
+              >
+                Explore Pro Care Benefits
+              </button>
+
+              <span className="dog-pro-upgrade-price">
+                $19.99/month · Cancel anytime
+              </span>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Documents Section (paid users only, not guest) */}
+      {!isGuestDog && (
+        <DogDocumentsSection
+          dogId={parseInt(dogId, 10)}
+          documents={dog.documents || []}
+          onDocumentsChange={() => {
+            fetchDog();
+          }}
+        />
+      )}
 
       <Modal
         isOpen={showEditModal}
