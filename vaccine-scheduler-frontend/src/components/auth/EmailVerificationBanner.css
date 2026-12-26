@@ -4,3 +4,5 @@
 .pvc-verification__actions{display:flex;gap:.5rem;flex-wrap:wrap}
 .pvc-verification .auth-form{margin:1rem auto 0;max-width:480px;width:100%;box-sizing:border-box}
 @media(max-width:600px){.pvc-verification{padding:.85rem}.pvc-verification__actions{width:100%}}
+
+.pvc-verification-dialog{position:fixed;inset:0;margin:auto;width:min(480px,calc(100% - 2rem));max-height:calc(100dvh - 2rem);overflow:auto;border:1px solid #dce5ed;border-radius:16px;padding:1rem;background:white;color:#263746;box-sizing:border-box}.pvc-verification-dialog::backdrop{background:rgba(20,35,50,.55)}.pvc-verification-dialog .auth-form{margin:0;padding:1.5rem 1rem;box-shadow:none;width:100%;max-width:none;box-sizing:border-box}.pvc-verification-dialog .auth-form strong{overflow-wrap:anywhere}.pvc-verification-dialog .auth-form button[type=submit]{width:100%}.pvc-verification-close{display:block;margin-left:auto;background:none;border:0;font-size:1.75rem;cursor:pointer;color:#536778}.pvc-verification-later{display:block;margin:0 auto 1rem}
