@@ -24,6 +24,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.utils import get_md5_hash_password
+from .authentication import CookieJWTAuthentication
 
 import logging
 
@@ -99,6 +101,7 @@ class RegisterView(APIView):
         serializer = PendingRegistrationSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+        data['email'] = data['email'].strip().lower()
 
         # Check if email is already registered
         if User.objects.filter(email__iexact=data['email']).exists():
@@ -112,6 +115,7 @@ class RegisterView(APIView):
             email = data['email'].strip().lower()
             try:
                 with transaction.atomic():
+                    PendingRegistration.objects.select_for_update().filter(email__iexact=email).first()
                     user = User.objects.create(
                         username=data['username'],
                         email=email,
@@ -150,21 +154,23 @@ class RegisterView(APIView):
         otp = ''.join(secrets.choice(string.digits) for _ in range(6))
         otp_expires_at = timezone.now() + timedelta(hours=1)
 
-        # Create or update pending registration (upsert by email)
-        pending, _ = PendingRegistration.objects.update_or_create(
-            email=data['email'],
-            defaults={
-                'username': data['username'],
-                'password_hash': PendingRegistration.hash_password(data['password']),
-                'first_name': data.get('first_name', ''),
-                'last_name': data.get('last_name', ''),
-                'clinic_name': data.get('clinic_name', ''),
-                'phone': data.get('phone', ''),
-                'referral_code': data.get('referral_code', ''),
-                'otp': otp,
-                'otp_expires_at': otp_expires_at,
-            }
-        )
+        # Lock the pending row before updating it; never replace a deferred OTP.
+        with transaction.atomic():
+            pending, created = PendingRegistration.objects.select_for_update().get_or_create(
+                email=data['email'],
+                defaults={'username': data['username'], 'password_hash': PendingRegistration.hash_password(data['password']),
+                          'otp': otp, 'otp_expires_at': otp_expires_at},
+            )
+            if User.objects.filter(email__iexact=data['email']).exists() or not pending.password_hash:
+                return Response({'detail': 'An account already exists. Please log in or recover your password.'},
+                                status=status.HTTP_409_CONFLICT)
+            if not created and (pending.is_otp_locked() or pending.otp_expires_at > timezone.now() + timedelta(minutes=59)):
+                return Response({'detail': 'Please wait before requesting another code.'}, status=429)
+            for field in ('username', 'first_name', 'last_name', 'clinic_name', 'phone', 'referral_code'):
+                setattr(pending, field, data.get(field, ''))
+            pending.password_hash = PendingRegistration.hash_password(data['password'])
+            pending.generate_otp()
+            pending.save()
 
         # Send OTP email
         if email_service:
@@ -237,16 +243,20 @@ class VerifyOTPView(APIView):
                 user.email_verified = True
                 user.save(update_fields=['email_verified'])
             else:
-                user = User.objects.create(
-                    username=pending.username,
-                    email=pending.email.strip().lower(),
-                    password=pending.password_hash,
-                    first_name=pending.first_name,
-                    last_name=pending.last_name,
-                    clinic_name=pending.clinic_name,
-                    phone=pending.phone,
-                    email_verified=True,
-                )
+                try:
+                    with transaction.atomic():
+                        user = User.objects.create(
+                            username=pending.username,
+                            email=pending.email.strip().lower(),
+                            password=pending.password_hash,
+                            first_name=pending.first_name,
+                            last_name=pending.last_name,
+                            clinic_name=pending.clinic_name,
+                            phone=pending.phone,
+                            email_verified=True,
+                        )
+                except IntegrityError:
+                    return Response(generic_error, status=status.HTTP_400_BAD_REQUEST)
 
             if pending.referral_code:
                 referrer = User.objects.filter(referral_code=pending.referral_code,
@@ -444,7 +454,10 @@ class CookieTokenRefreshView(APIView):
     """
     permission_classes = [AllowAny]
 
+    authentication_classes = []
+
     def post(self, request):
+        CookieJWTAuthentication._enforce_csrf(request)
         refresh_token = request.COOKIES.get('refresh_token')
         if not refresh_token:
             return Response(
@@ -453,12 +466,15 @@ class CookieTokenRefreshView(APIView):
             )
 
         try:
-            old_refresh = RefreshToken(refresh_token)
-            # Rotation: create new refresh token and blacklist old one
-            new_refresh = RefreshToken.for_user(
-                User.objects.get(id=old_refresh['user_id'])
-            )
-            old_refresh.blacklist()
+            with transaction.atomic():
+                old_refresh = RefreshToken(refresh_token)
+                user = User.objects.select_for_update().get(id=old_refresh['user_id'])
+                # Recheck after locking to prevent concurrent reuse.
+                old_refresh.check_blacklist()
+                if not user.is_active or old_refresh.get('hash_password') != get_md5_hash_password(user.password):
+                    raise TokenError('Session revoked')
+                old_refresh.blacklist()
+                new_refresh = RefreshToken.for_user(user)
 
             response = Response({'detail': 'Token refreshed.'})
             _set_auth_cookies(response, new_refresh)
@@ -498,7 +514,7 @@ class PasswordResetRequestView(APIView):
         }
 
         try:
-            user = User.objects.get(email__iexact=email, email_verified=True)
+            user = User.objects.get(email__iexact=email, is_active=True)
         except (User.DoesNotExist, User.MultipleObjectsReturned):
             return Response(generic_response, status=status.HTTP_200_OK)
 
@@ -513,7 +529,7 @@ class PasswordResetRequestView(APIView):
         # Send email
         if email_service:
             email_service.send_password_reset_email(
-                to_email=email,
+                to_email=user.email,
                 username=user.username,
                 reset_url=reset_url,
             )
@@ -542,31 +558,31 @@ class PasswordResetConfirmView(APIView):
 
         try:
             uid = force_str(urlsafe_base64_decode(uidb64))
-            user = User.objects.get(pk=uid)
+            with transaction.atomic():
+                candidate = User.objects.get(pk=uid, is_active=True)
+                # Match OTP verification's lock order.
+                pending = PendingRegistration.objects.select_for_update().filter(email__iexact=candidate.email).first()
+                user = User.objects.select_for_update().get(pk=uid, is_active=True)
+                if not default_token_generator.check_token(user, token):
+                    return Response({'detail': 'Reset link has expired or is invalid.'}, status=400)
+                user.set_password(new_password)
+                user.save(update_fields=['password'])
+                from rest_framework_simplejwt.token_blacklist.models import OutstandingToken, BlacklistedToken
+                for outstanding in OutstandingToken.objects.filter(user=user):
+                    BlacklistedToken.objects.get_or_create(token=outstanding)
+                if not user.email_verified:
+                    # Require a fresh OTP after recovery; do not promote the account.
+                    if pending:
+                        pending.delete()
+                    PendingRegistration.objects.create(
+                        email=user.email, username=user.username, password_hash='',
+                        otp=''.join(secrets.choice(string.digits) for _ in range(6)),
+                        otp_expires_at=timezone.now(),
+                    )
         except (TypeError, ValueError, OverflowError, User.DoesNotExist):
-            return Response(
-                {'detail': 'Invalid reset link.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if not user.email_verified or not default_token_generator.check_token(user, token):
-            return Response(
-                {'detail': 'Reset link has expired or is invalid.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        user.set_password(new_password)
-        user.save()
-
-        # Invalidate all existing sessions
-        from rest_framework_simplejwt.token_blacklist.models import (
-            OutstandingToken, BlacklistedToken,
-        )
-        for outstanding in OutstandingToken.objects.filter(user=user):
-            BlacklistedToken.objects.get_or_create(token=outstanding)
+            return Response({'detail': 'Invalid reset link.'}, status=400)
 
         log_audit(request, 'password_reset_confirmed', user=user)
-        return Response(
-            {'message': 'Password has been reset successfully. You can now log in.'},
-            status=status.HTTP_200_OK,
-        )
+        response = Response({'message': 'Password has been reset successfully. You can now log in.'})
+        _clear_auth_cookies(response)
+        return response
