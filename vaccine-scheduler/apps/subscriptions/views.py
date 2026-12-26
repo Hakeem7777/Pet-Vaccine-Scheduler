@@ -12,6 +12,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.utils.decorators import method_decorator
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated, AllowAny
+from apps.accounts.permissions import HasVerifiedEmail
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -177,7 +178,7 @@ class CreateSubscriptionView(APIView):
     The frontend creates the subscription via PayPal JS SDK,
     then sends the subscription_id here for verification and activation.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasVerifiedEmail]
 
     def post(self, request):
         serializer = CreateSubscriptionSerializer(data=request.data)
@@ -280,7 +281,7 @@ class CreateSubscriptionView(APIView):
 
 class RedeemPromoCodeView(APIView):
     """Redeem a promo code to get a free Pro Care subscription."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasVerifiedEmail]
 
     def post(self, request):
         serializer = RedeemPromoCodeSerializer(data=request.data)
@@ -561,7 +562,7 @@ class CreateStripeCheckoutView(APIView):
 
     Returns the checkout URL for the frontend to redirect to.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasVerifiedEmail]
 
     def post(self, request):
         serializer = CreateStripeCheckoutSerializer(data=request.data)
@@ -604,7 +605,7 @@ class VerifyStripeCheckoutView(APIView):
     Called by the frontend on the success page to ensure the subscription
     is created even if the webhook hasn't arrived yet. Idempotent.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasVerifiedEmail]
 
     def post(self, request):
         session_id = request.data.get('session_id')
