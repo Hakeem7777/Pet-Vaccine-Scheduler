@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { PayPalButtons, usePayPalScriptReducer } from '@paypal/react-paypal-js';
 import { useAuth } from '../context/AuthContext';
+import EmailVerificationBanner from '../components/auth/EmailVerificationBanner';
 import * as subscriptionsApi from '../api/subscriptions';
 import PageTransition from '../components/common/PageTransition';
 import LoadingSpinner from '../components/common/LoadingSpinner';
@@ -80,6 +81,7 @@ function PricingPage() {
 
   const {
     isAuthenticated,
+    user,
     isPaid,
     refreshUser,
   } = useAuth();
@@ -548,6 +550,8 @@ function PricingPage() {
               >
                 Sign Up &amp; Subscribe
               </button>
+            ) : user?.email_verified === false ? (
+              <EmailVerificationBanner required />
             ) : isPaid ? (
               <button
                 className="btn btn-outline btn-block"
@@ -733,7 +737,7 @@ function PricingPage() {
       </div>
 
       {/* Promo Code Section */}
-      {isAuthenticated && !isPaid && (
+      {isAuthenticated && user?.email_verified !== false && !isPaid && (
         <div className="pricing-promo">
           {!promoOpen ? (
             <button
