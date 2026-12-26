@@ -7,15 +7,13 @@ function RegisterForm({ onSuccess }) {
   const navigate = useNavigate();
 
   const [formData, setFormData] = useState({
-    username: '',
     email: '',
     password: '',
-    password_confirm: '',
     referral_code: '',
   });
 
   const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [showReferral, setShowReferral] = useState(false);
   const [errors, setErrors] = useState({});
   const [isLoading, setIsLoading] = useState(false);
 
@@ -92,7 +90,11 @@ function RegisterForm({ onSuccess }) {
     setIsLoading(true);
 
     try {
-      await register(formData);
+      await register({
+        ...formData,
+        username: formData.email.split('@')[0].slice(0, 150) || 'Dog owner',
+        password_confirm: formData.password,
+      });
 
       let attribution = {};
 
@@ -166,38 +168,16 @@ function RegisterForm({ onSuccess }) {
       <h2>Create Your Free Account</h2>
 
       <p className="auth-form-subtitle">
-        Once your account is set up, add your dog to create their vaccine schedule.
+        Create a personalized vaccination schedule for your dog. No credit card required.
       </p>
 
-      {errors.general && (
+      {(errors.general || errors.username || errors.password_confirm || errors.non_field_errors || errors.referral_code) && (
         <div className="error-message">
-          {errors.general}
+          {errors.general || errors.username || errors.password_confirm || errors.non_field_errors || errors.referral_code}
         </div>
       )}
 
       <div className="form-row">
-        <div className="form-group">
-          <label htmlFor="username">
-            Username*
-          </label>
-
-          <input
-            type="text"
-            id="username"
-            name="username"
-            placeholder="Enter your username"
-            value={formData.username}
-            onChange={handleChange}
-            required
-          />
-
-          {errors.username && (
-            <span className="field-error">
-              {errors.username}
-            </span>
-          )}
-        </div>
-
         <div className="form-group">
           <label htmlFor="email">
             Email*
@@ -208,6 +188,7 @@ function RegisterForm({ onSuccess }) {
             id="email"
             name="email"
             placeholder="Enter your email"
+            autoComplete="email"
             value={formData.email}
             onChange={handleChange}
             required
@@ -232,7 +213,8 @@ function RegisterForm({ onSuccess }) {
               type={showPassword ? 'text' : 'password'}
               id="password"
               name="password"
-              placeholder="Enter your password"
+              placeholder="Create a password"
+              autoComplete="new-password"
               value={formData.password}
               onChange={handleChange}
               required
@@ -243,7 +225,7 @@ function RegisterForm({ onSuccess }) {
               type="button"
               className="input-password-toggle"
               onClick={() => setShowPassword(!showPassword)}
-              tabIndex={-1}
+              aria-label={showPassword ? "Hide password" : "Show password"}
             >
               <svg
                 viewBox="0 0 24 24"
@@ -276,63 +258,12 @@ function RegisterForm({ onSuccess }) {
           )}
         </div>
 
-        <div className="form-group">
-          <label htmlFor="password_confirm">
-            Confirm Password
-          </label>
-
-          <div className="input-password-wrapper">
-            <input
-              type={showConfirmPassword ? 'text' : 'password'}
-              id="password_confirm"
-              name="password_confirm"
-              placeholder="Enter your password"
-              value={formData.password_confirm}
-              onChange={handleChange}
-              required
-            />
-
-            <button
-              type="button"
-              className="input-password-toggle"
-              onClick={() =>
-                setShowConfirmPassword(!showConfirmPassword)
-              }
-              tabIndex={-1}
-            >
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                width="18"
-                height="18"
-              >
-                {showConfirmPassword ? (
-                  <>
-                    <path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94" />
-                    <path d="M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19" />
-                    <line x1="1" y1="1" x2="23" y2="23" />
-                  </>
-                ) : (
-                  <>
-                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-                    <circle cx="12" cy="12" r="3" />
-                  </>
-                )}
-              </svg>
-            </button>
-          </div>
-
-          {errors.password_confirm && (
-            <span className="field-error">
-              {errors.password_confirm}
-            </span>
-          )}
-        </div>
       </div>
 
-      <div className="form-row">
+      <button type="button" className="btn-link" aria-expanded={showReferral} onClick={() => setShowReferral(!showReferral)}>
+        {showReferral ? "Hide referral code" : "Have a referral code?"}
+      </button>
+      {showReferral && <div className="form-row">
         <div className="form-group">
           <label htmlFor="referral_code">
             Referral Code (optional)
@@ -352,7 +283,7 @@ function RegisterForm({ onSuccess }) {
             }}
           />
         </div>
-      </div>
+      </div>}
 
       <button
         type="submit"
