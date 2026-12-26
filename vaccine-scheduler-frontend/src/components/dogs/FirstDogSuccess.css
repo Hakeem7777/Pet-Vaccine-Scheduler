@@ -1,0 +1,8 @@
+.pvc-first-dog-success{position:relative;overflow:hidden;padding:1.25rem;margin:0 0 1.25rem;border:1px solid #b8e4cc;border-radius:14px;background:#effaf4;color:#17643c}
+.pvc-first-dog-success h2{margin:0 0 .5rem;font-size:clamp(1.1rem,2vw,1.5rem);color:#17643c}
+.pvc-first-dog-success p{margin:0 0 1rem;color:#496657}
+.pvc-first-dog-success__actions{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem}
+.pvc-confetti{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.pvc-confetti span{position:absolute;top:-12px;width:7px;height:10px;opacity:0;animation:pvc-confetti-fall 1.2s ease-out forwards}
+@keyframes pvc-confetti-fall{0%{opacity:0;transform:translateY(-10px)}15%{opacity:1}100%{opacity:0;transform:translate(var(--pvc-drift),230px) rotate(440deg)}}
+@media(prefers-reduced-motion:reduce){.pvc-confetti{display:none}}
