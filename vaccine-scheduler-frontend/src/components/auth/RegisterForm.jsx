@@ -90,10 +90,11 @@ function RegisterForm({ onSuccess }) {
     setIsLoading(true);
 
     try {
-      await register({
+      const result = await register({
         ...formData,
         username: formData.email.split('@')[0].slice(0, 150) || 'Dog owner',
         password_confirm: formData.password,
+        defer_verification: true,
       });
 
       let attribution = {};
@@ -124,6 +125,12 @@ function RegisterForm({ onSuccess }) {
           registration_submitted_at: new Date().toISOString(),
         })
       );
+
+      if (result.user) {
+        try { window.gtag?.('event', 'sign_up', { method: 'email' }); } catch {}
+        navigate('/home', { replace: true });
+        return;
+      }
 
       navigate('/verify-otp', {
         state: {
