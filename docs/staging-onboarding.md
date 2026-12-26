@@ -1,0 +1,28 @@
+# PetVaxCalendar staging runbook
+
+Branch: phase-1-onboarding. Do not merge into main or change existing production services.
+
+## Recommended first staging deployment
+The repository already contains a combined React/Django Dockerfile using relative /api URLs. Use one NEW Render Docker web service for the initial same-origin smoke test; this avoids cross-origin cookies during initial debugging. It is not a substitute for testing the actual Cloudflare Pages + Render architecture later.
+
+1. Create a separate empty PostgreSQL database/project (not a schema in production, not a copy of customer data). Obtain its connection string privately.
+2. Create a NEW Render web service from this repository, select phase-1-onboarding, Docker runtime, root Dockerfile, health check /api/health/. Disable automatic deploy until settings are reviewed. Review plan costs before creating.
+3. Do not apply the existing root render.yaml blueprint: it defines the production-named web service and reminder cron. Do not clone production environment groups or secrets. Configure the new service only.
+4. Set variables:
+   - DJANGO_SETTINGS_MODULE=config.settings.staging
+   - PVC_STAGING_CONFIRM_ISOLATED=yes (only after verifying isolation)
+   - DATABASE_URL=<new staging PostgreSQL connection string>
+   - SECRET_KEY=<new unique random secret>
+   - ALLOWED_HOSTS=<new service hostname only>
+   - FRONTEND_URL=https://<new service hostname>
+   - CSRF_TRUSTED_ORIGINS=https://<new service hostname>
+   - PAYPAL_MODE=sandbox
+   - GUNICORN_WORKERS=1
+   - Keep BREVO_API_KEY, R2 credentials, RESEND_API_KEY, Stripe and PayPal credentials unset for initial smoke testing.
+5. Deploy manually. Check logs for migrations, vaccine seed loading and startup. The existing Docker command can continue after a failed migration/seed; inspect logs and verify schema and seed explicitly before testing.
+6. No real customer data, reminder cron, live payment or production marketing events. Noindex is not access control: restrict staging access via a suitable access gateway before exposing to testers. Do not use real dog medical records.
+7. First test: signup, cookie/CSRF, dog creation, schedule, photo fallback, navigation. With email disabled verification cannot complete; configure a dedicated test-only email delivery mechanism before testing verification.
+8. Later add separate sandbox Stripe/PayPal credentials and webhook endpoints only after security review. Configure a separate analytics property or disable production analytics. Test final split-domain frontend architecture with staging-only API and credentials before release.
+9. Never deploy production until account recovery, concurrent registration, session invalidation, actual browser and sandbox tests are complete.
+
+Staging settings guardrails cannot independently determine whether a PostgreSQL URL belongs to production. Verify project identity in the provider dashboard before enabling migrations. No credentials belong in GitHub.
