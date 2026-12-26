@@ -1,0 +1,6 @@
+.pvc-verification{margin:0 auto 1.25rem;padding:1rem 1.25rem;max-width:1300px;border:1px solid #c6dfef;border-radius:12px;background:#f0f8fd;color:#174f77;box-sizing:border-box}
+.pvc-verification__row{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap}
+.pvc-verification__row p{margin:.3rem 0 0;font-size:.9rem}
+.pvc-verification__actions{display:flex;gap:.5rem;flex-wrap:wrap}
+.pvc-verification .auth-form{margin:1rem auto 0;max-width:480px;width:100%;box-sizing:border-box}
+@media(max-width:600px){.pvc-verification{padding:.85rem}.pvc-verification__actions{width:100%}}
