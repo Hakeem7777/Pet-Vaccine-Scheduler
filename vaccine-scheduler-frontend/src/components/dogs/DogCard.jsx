@@ -28,6 +28,7 @@ function DogCard({ dog }) {
 
   function handleClick() {
     if (isOptimistic) return;
+    try { window.gtag?.('event', 'view_schedule_clicked', { source: 'dog_card' }); } catch {}
     navigate(`/dogs/${dog.id}`);
   }
 
@@ -86,6 +87,7 @@ function DogCard({ dog }) {
           </div>
         </div>
 
+        {!isOptimistic && <button type="button" className="btn btn-outline btn-full" style={{ marginTop: '1rem' }} onClick={(e) => { e.stopPropagation(); handleClick(); }}>View Vaccine Schedule →</button>}
         {isOptimistic && <span className="dog-card-v2__saving">Saving...</span>}
       </div>
     </div>
