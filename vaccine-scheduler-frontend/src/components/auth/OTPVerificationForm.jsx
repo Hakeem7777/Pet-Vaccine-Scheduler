@@ -1,3 +1,4 @@
+import { trackEvent } from '../../utils/analytics';
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
@@ -24,7 +25,7 @@ function OTPVerificationForm({ email, onSuccess, embedded = false }) {
 
     try {
       await verifyOTP(email, otp);
-      try { window.gtag?.('event', 'email_verified', { method: 'otp' }); } catch {}
+      trackEvent('email_verified', { method: 'otp' });
       onSuccess?.();
     } catch (err) {
       setError(err.response?.data?.detail || 'Verification failed. Please try again.');
