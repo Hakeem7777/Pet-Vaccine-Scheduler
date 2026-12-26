@@ -91,11 +91,11 @@ class UserSerializer(serializers.ModelSerializer):
         model = User
         fields = [
             'id', 'username', 'email', 'first_name', 'last_name',
-            'clinic_name', 'phone', 'is_staff', 'date_joined', 'created_at', 'updated_at',
+            'clinic_name', 'phone', 'is_staff', 'email_verified', 'date_joined', 'created_at', 'updated_at',
             'has_seen_dashboard_tour', 'has_seen_schedule_tour', 'subscription',
             'pdf_exports_used', 'referral_code', 'referral_count',
         ]
-        read_only_fields = ['id', 'date_joined', 'created_at', 'updated_at', 'is_staff', 'subscription', 'pdf_exports_used', 'referral_code', 'referral_count']
+        read_only_fields = ['id', 'date_joined', 'created_at', 'updated_at', 'is_staff', 'email_verified', 'subscription', 'pdf_exports_used', 'referral_code', 'referral_count']
 
     def get_referral_count(self, obj):
         return obj.referrals.count()
