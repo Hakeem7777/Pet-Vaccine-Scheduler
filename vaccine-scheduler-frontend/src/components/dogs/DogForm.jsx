@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { SEX_CHOICES } from '../../utils/constants';
 import { getToday } from '../../utils/dateUtils';
+import { BREED_SUGGESTIONS, getDogImageUrl } from '../../utils/breedImageUtils';
 import './DogOnboarding.css';
 import {
   MEDICAL_CONDITIONS,
@@ -263,7 +264,7 @@ function DogForm({ dog, onSubmit, onCancel, isLoading }) {
 
     // Remove empty optional fields so the backend uses model defaults
     if (!submitData.sex) delete submitData.sex;
-    if (!submitData.breed) delete submitData.breed;
+    if (!submitData.breed && !dog) delete submitData.breed;
 
     if (imageFile) {
       submitData.image = imageFile;
@@ -331,6 +332,21 @@ function DogForm({ dog, onSubmit, onCancel, isLoading }) {
             />
             {errors.birth_date && <span className="field-error">{errors.birth_date}</span>}
           </div>
+        </div>
+
+        <div className="form-group form-group-static pvc-breed-field">
+          <label htmlFor="breed" className="form-label-static">Breed (optional)</label>
+          <input type="text" id="breed" name="breed" list="pvc-breed-suggestions"
+            value={formData.breed} onChange={handleChange} maxLength={100}
+            placeholder="Enter or select your dog's breed" />
+          <datalist id="pvc-breed-suggestions">
+            {BREED_SUGGESTIONS.map(breed => <option key={breed} value={breed} />)}
+          </datalist>
+          <div className="pvc-breed-preview">
+            <img src={imagePreview || getDogImageUrl({ breed: formData.breed })} alt="Profile picture preview" />
+            <p>We'll use a matching breed picture if you don't upload a photo. You can enter any breed, choose Unknown, or leave this blank.</p>
+          </div>
+          {errors.breed && <span className="field-error">{errors.breed}</span>}
         </div>
 
         {/* Sex Field - Pill Selector */}
@@ -526,21 +542,9 @@ function DogForm({ dog, onSubmit, onCancel, isLoading }) {
 
         <details className="pvc-optional-dog-details" open={dog ? true : undefined}>
           <summary>Add additional details (optional)</summary>
-          <p>You can add a photo, breed and weight later.</p>
-        {/* Breed + Weight row */}
+          <p>You can add a photo and weight later.</p>
+        {/* Optional weight */}
         <div className="form-row">
-          <div className="form-group form-group-static">
-            <label htmlFor="breed" className="form-label-static">Breed</label>
-            <input
-              type="text"
-              id="breed"
-              name="breed"
-              value={formData.breed}
-              onChange={handleChange}
-              placeholder="Enter breed"
-            />
-          </div>
-
           <div className="form-group form-group-static">
             <label htmlFor="weight_kg" className="form-label-static">Weight (KG)</label>
             <input
