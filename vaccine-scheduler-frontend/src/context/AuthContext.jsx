@@ -36,7 +36,10 @@ export function AuthProvider({ children }) {
 
   async function register(formData) {
     const data = await authApi.register(formData);
-    // Registration sends OTP - no tokens/cookies yet
+    if (data.user) {
+      setUser(data.user);
+      setIsGuestMode(false);
+    }
     return data;
   }
 
