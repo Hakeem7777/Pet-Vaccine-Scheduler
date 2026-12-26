@@ -158,12 +158,12 @@ function DogForm({ dog, onSubmit, onCancel, isLoading }) {
         env_daycare_boarding: dog.env_daycare_boarding || false,
         env_travel_shows: dog.env_travel_shows || false,
         env_tick_exposure: dog.env_tick_exposure || false,
-        health_vaccine_reaction: dog.health_vaccine_reaction || 'no',
-        health_prescription_meds: dog.health_prescription_meds || 'no',
-        health_chronic_condition: dog.health_chronic_condition || 'no',
-        health_immune_condition: dog.health_immune_condition || 'no',
-        health_immunosuppressive_meds: dog.health_immunosuppressive_meds || 'no',
-        health_pregnant_breeding: dog.health_pregnant_breeding || 'no',
+        health_vaccine_reaction: dog.health_vaccine_reaction || '',
+        health_prescription_meds: dog.health_prescription_meds || '',
+        health_chronic_condition: dog.health_chronic_condition || '',
+        health_immune_condition: dog.health_immune_condition || '',
+        health_immunosuppressive_meds: dog.health_immunosuppressive_meds || '',
+        health_pregnant_breeding: dog.health_pregnant_breeding || '',
         medical_conditions: dog.medical_conditions || [],
         medications: dog.medications || {},
       });
@@ -240,6 +240,12 @@ function DogForm({ dog, onSubmit, onCancel, isLoading }) {
 
   function handleImageDrop(e) {
     e.preventDefault();
+    const unanswered = HEALTH_SCREENING_QUESTIONS.find(q => !formData[q.key]);
+    if (unanswered) {
+      setErrors(prev => ({ ...prev, [unanswered.key]: "Please select an answer." }));
+      document.querySelector(`input[name="${unanswered.key}"]`)?.focus();
+      return;
+    }
     setDragActive(false);
     const file = e.dataTransfer.files?.[0];
     handleImageSelect(file);
@@ -601,7 +607,7 @@ function DogForm({ dog, onSubmit, onCancel, isLoading }) {
 
         </details>
         {!dog && <p className="pvc-dog-guidance">Your schedule is a planning guide. Confirm vaccination history, timing and any health concerns with your veterinarian.</p>}
-        <div className="form-actions">
+        <div className="form-actions" style={{ justifyContent: "center" }}>
           {onCancel && <button type="button" className="btn btn-outline" onClick={onCancel}>
             Cancel
           </button>}
