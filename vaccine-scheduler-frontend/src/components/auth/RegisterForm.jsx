@@ -183,8 +183,8 @@ function RegisterForm({ onSuccess }) {
         </div>
       )}
 
-      <div className="form-row">
-        <div className="form-group">
+      <div className="form-row" style={{ display: "block" }}>
+        <div className="form-group" style={{ width: "100%", maxWidth: "none" }}>
           <label htmlFor="email">
             Email*
           </label>
@@ -208,8 +208,8 @@ function RegisterForm({ onSuccess }) {
         </div>
       </div>
 
-      <div className="form-row">
-        <div className="form-group">
+      <div className="form-row" style={{ display: "block" }}>
+        <div className="form-group" style={{ width: "100%", maxWidth: "none" }}>
           <label htmlFor="password">
             Password*
           </label>
@@ -269,8 +269,8 @@ function RegisterForm({ onSuccess }) {
       <button type="button" className="btn-link" aria-expanded={showReferral} onClick={() => setShowReferral(!showReferral)}>
         {showReferral ? "Hide referral code" : "Have a referral code?"}
       </button>
-      {showReferral && <div className="form-row">
-        <div className="form-group">
+      {showReferral && <div className="form-row" style={{ display: "block" }}>
+        <div className="form-group" style={{ width: "100%", maxWidth: "none" }}>
           <label htmlFor="referral_code">
             Referral Code (optional)
           </label>
