@@ -107,3 +107,59 @@ class DeferredRegistrationTests(TestCase):
                 request = APIRequestFactory().post('/', {}, format='json')
                 force_authenticate(request, user=user)
                 self.assertEqual(view.as_view()(request).status_code, 403)
+
+
+    def test_unverified_email_owner_can_recover_and_revoke_sessions(self):
+        from django.contrib.auth.tokens import default_token_generator
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+        self.register()
+        user = User.objects.get(email=self.email)
+        old_access = self.client.cookies['access_token'].value
+        old_refresh = self.client.cookies['refresh_token'].value
+        old_otp = PendingRegistration.objects.get(email=self.email).otp
+        anonymous = APIClient()
+        with patch('apps.accounts.views.email_service') as service:
+            response = anonymous.post('/api/auth/password/reset/', {'email': self.email}, format='json')
+            self.assertEqual(response.status_code, 200)
+            service.send_password_reset_email.assert_called_once()
+        payload = {'uidb64': urlsafe_base64_encode(force_bytes(user.pk)),
+                   'token': default_token_generator.make_token(user),
+                   'new_password': 'New-test-only!Password294',
+                   'new_password_confirm': 'New-test-only!Password294'}
+        response = anonymous.post('/api/auth/password/reset/confirm/', payload, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        user.refresh_from_db()
+        self.assertFalse(user.email_verified)
+        self.assertTrue(user.check_password(payload['new_password']))
+        self.assertFalse(PendingRegistration.objects.get(email=self.email).is_otp_valid(old_otp))
+        self.assertEqual(anonymous.post('/api/auth/password/reset/confirm/', payload, format='json').status_code, 400)
+        stale = APIClient()
+        stale.cookies['access_token'] = old_access
+        stale.cookies['refresh_token'] = old_refresh
+        self.assertEqual(stale.get('/api/auth/me/').status_code, 401)
+        self.assertEqual(stale.post('/api/auth/refresh/', {}, format='json').status_code, 401)
+
+    def test_case_variant_cannot_overwrite_pending_account(self):
+        self.register()
+        pending = PendingRegistration.objects.get(email=self.email)
+        self.payload['email'] = self.email.upper()
+        self.payload['defer_verification'] = False
+        self.assertEqual(self.register().status_code, 409)
+        pending.refresh_from_db()
+        self.assertEqual(pending.password_hash, '')
+        self.assertEqual(User.objects.filter(email__iexact=self.email).count(), 1)
+
+    def test_refresh_requires_csrf_and_rotates(self):
+        self.register()
+        strict = APIClient(enforce_csrf_checks=True)
+        strict.cookies.update(self.client.cookies)
+        response = strict.post('/api/auth/refresh/', {}, format='json')
+        self.assertEqual(response.status_code, 403)
+        old_refresh = strict.cookies['refresh_token'].value
+        csrf = strict.cookies['csrftoken'].value
+        response = strict.post('/api/auth/refresh/', {}, format='json', HTTP_X_CSRFTOKEN=csrf)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertNotEqual(response.cookies['refresh_token'].value, old_refresh)
+        strict.cookies['refresh_token'] = old_refresh
+        self.assertEqual(strict.post('/api/auth/refresh/', {}, format='json', HTTP_X_CSRFTOKEN=csrf).status_code, 401)
