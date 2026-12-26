@@ -6,9 +6,12 @@ import ScheduleCategory from './ScheduleCategory';
 import LoadingSpinner from '../common/LoadingSpinner';
 import ExportModal from '../export/ExportModal';
 import { useAuth } from '../../context/AuthContext';
+import { useNavigate } from 'react-router-dom';
+import { trackEvent } from '../../utils/analytics';
 
 function ScheduleView({ dogId, dogName, dog, onScheduleLoad, onVaccinationAdded, onExportReady }) {
-  const { isPro, canExportPdf } = useAuth();
+  const { isPro, canExportPdf, isPaid } = useAuth();
+  const navigate = useNavigate();
   const [schedule, setSchedule] = useState(null);
   const [dogInfo, setDogInfo] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -44,6 +47,7 @@ function ScheduleView({ dogId, dogName, dog, onScheduleLoad, onVaccinationAdded,
     setIsLoading(true);
     try {
       const data = await getSchedule(dogId, selectedNoncore);
+      if (!data.schedule) throw new Error('Schedule unavailable');
       setSchedule(data.schedule);
       setDogInfo(data.dog);
       setError(null);
@@ -112,6 +116,13 @@ function ScheduleView({ dogId, dogName, dog, onScheduleLoad, onVaccinationAdded,
       <div className="schedule-view__header">
         <h3>Vaccination Schedule</h3>
       </div>
+
+      {!isLoading && !error && schedule && (
+        <div className="pvc-schedule-ready" style={{ margin: '0 0 1rem', padding: '1rem', background: '#effaf4', color: '#17643c', border: '1px solid #b8e4cc', borderRadius: '12px' }}>
+          <strong>{dogName}'s personalized vaccine schedule is ready!</strong>
+          <p style={{ margin: '.4rem 0 0' }}>Review the recommended vaccinations below, add any past vaccination records and confirm timing with your veterinarian.</p>
+        </div>
+      )}
 
       <ExportModal
         isOpen={isExportModalOpen}
@@ -217,6 +228,17 @@ function ScheduleView({ dogId, dogName, dog, onScheduleLoad, onVaccinationAdded,
             markFirstAsTourTarget={firstNonEmptyCategory === 'future'}
           />
         </motion.div>
+      )}
+
+      {!isPaid && !isLoading && !error && schedule && (
+        <div style={{ margin: '1rem 0', padding: '1rem', border: '1px solid #c6dfef', borderRadius: '12px' }}>
+          <strong>Want help remembering upcoming vaccinations?</strong>
+          <p style={{ margin: '.4rem 0 .8rem' }}>Explore automatic reminders and other Pro Care benefits.</p>
+          <button type="button" className="btn btn-outline" onClick={() => {
+            trackEvent('pro_upgrade_click', { source: 'schedule_reminder_prompt', feature: 'reminders' });
+            navigate('/pricing?feature=reminders&source=schedule_reminder_prompt');
+          }}>Explore vaccination reminders →</button>
+        </div>
       )}
 
       <div className="important-notice">
