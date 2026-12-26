@@ -88,6 +88,8 @@ class ReminderPreferenceView(APIView):
         return Response(serializer.data)
 
     def put(self, request):
+        if not request.user.email_verified:
+            return Response({'detail': 'Please verify your email before enabling reminders.'}, status=403)
         pref, _created = ReminderPreference.objects.get_or_create(user=request.user)
         serializer = ReminderPreferenceSerializer(pref, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
