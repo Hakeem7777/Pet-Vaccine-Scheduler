@@ -43,6 +43,7 @@ function DogCard({ dog }) {
           src={imageUrl}
           alt={dog.name}
           className="dog-card-v2__image"
+          style={{ objectFit: "contain", backgroundColor: "#f0f3f6" }}
           onError={(e) => { if (e.currentTarget.getAttribute('src') !== DEFAULT_DOG_IMAGE) e.currentTarget.src = DEFAULT_DOG_IMAGE; }}
         />
       </div>
@@ -54,7 +55,7 @@ function DogCard({ dog }) {
             <span className="dog-card-v2__overdue-badge">
               {truncate(overdueVaccines[0].vaccine, 14)}
               <span className="dog-card-v2__overdue-due">
-                {'\u26A0'} Due: {formatBadgeDate(overdueVaccines[0].due_date)}
+                Review: {formatBadgeDate(overdueVaccines[0].due_date)}
               </span>
             </span>
           )}
