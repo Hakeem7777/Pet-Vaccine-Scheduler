@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 
-function OTPVerificationForm({ email, onSuccess }) {
+function OTPVerificationForm({ email, onSuccess, embedded = false }) {
   const { verifyOTP, resendOTP } = useAuth();
   const [otp, setOtp] = useState('');
   const [error, setError] = useState('');
@@ -24,6 +24,7 @@ function OTPVerificationForm({ email, onSuccess }) {
 
     try {
       await verifyOTP(email, otp);
+      try { window.gtag?.('event', 'email_verified', { method: 'otp' }); } catch {}
       onSuccess?.();
     } catch (err) {
       setError(err.response?.data?.detail || 'Verification failed. Please try again.');
@@ -52,7 +53,7 @@ function OTPVerificationForm({ email, onSuccess }) {
       <h2>Verify Your Email</h2>
 
       <p style={{ textAlign: 'center', color: '#5f6b76', marginBottom: '1.5rem' }}>
-        We sent a 6-digit verification code to<br />
+        Enter the 6-digit verification code sent to (or request a new code for)<br />
         <strong>{email}</strong>
       </p>
 
@@ -81,7 +82,7 @@ function OTPVerificationForm({ email, onSuccess }) {
             const val = e.target.value.replace(/\D/g, '').slice(0, 6);
             setOtp(val);
           }}
-          placeholder="Enter 6-digit code"
+          placeholder="000000"
           required
           maxLength={6}
           style={{ textAlign: 'center', fontSize: '1.5rem', letterSpacing: '0.5rem' }}
@@ -114,9 +115,9 @@ function OTPVerificationForm({ email, onSuccess }) {
         </button>
       </p>
 
-      <p className="auth-link">
+      {!embedded && <p className="auth-link">
         <Link to="/signup">Back to registration</Link>
-      </p>
+      </p>}
     </form>
   );
 }
