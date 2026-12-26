@@ -57,7 +57,7 @@ class Command(BaseCommand):
 
         prefs = (
             ReminderPreference.objects
-            .filter(reminders_enabled=True)
+            .filter(reminders_enabled=True, user__email_verified=True)
             .select_related('user')
         )
 
