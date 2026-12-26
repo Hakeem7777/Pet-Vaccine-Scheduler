@@ -109,8 +109,8 @@ class UserSerializer(serializers.ModelSerializer):
 
     def validate_email(self, value):
         user = self.instance
-        if user and User.objects.filter(email=value).exclude(pk=user.pk).exists():
-            raise serializers.ValidationError("A user with this email already exists.")
+        if user and value != user.email:
+            raise serializers.ValidationError("Email changes require verification. Please contact support to change your email.")
         return value
 
 
