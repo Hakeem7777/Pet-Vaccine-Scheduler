@@ -3,7 +3,7 @@ import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 
-function OTPVerificationForm({ email, onSuccess, embedded = false }) {
+function OTPVerificationForm({ email, onSuccess, embedded = false, checkout = false }) {
   const { verifyOTP, resendOTP } = useAuth();
   const [otp, setOtp] = useState('');
   const [error, setError] = useState('');
@@ -54,11 +54,11 @@ function OTPVerificationForm({ email, onSuccess, embedded = false }) {
       <h2>Verify Your Email</h2>
 
       <p style={{ textAlign: 'center', color: '#5f6b76', marginBottom: '1.5rem' }}>
-        Enter the 6-digit verification code sent to (or request a new code for)<br />
+        {checkout ? 'Enter your six-digit code to unlock checkout. Request a new code if needed.' : 'Enter your six-digit code or request a new one.'}<br />
         <strong>{email}</strong>
       </p>
 
-      {error && <div className="error-message">{error}</div>}
+      {error && <div className="error-message" role="alert">{error}</div>}
       {resendMessage && (
         <div className="success-message" style={{
           backgroundColor: '#F0FFF4',
@@ -93,7 +93,7 @@ function OTPVerificationForm({ email, onSuccess, embedded = false }) {
       </div>
 
       <button type="submit" className="btn btn-primary" disabled={isLoading || otp.length !== 6}>
-        {isLoading ? 'Verifying...' : 'Verify'}
+        {isLoading ? 'Verifying...' : checkout ? 'Verify & Continue' : 'Verify'}
       </button>
 
       <p className="auth-link">
