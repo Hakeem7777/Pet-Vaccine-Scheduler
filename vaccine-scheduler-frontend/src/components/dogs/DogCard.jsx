@@ -1,7 +1,8 @@
+import { trackEvent } from '../../utils/analytics';
 import { useNavigate } from 'react-router-dom';
 import { AGE_CLASSIFICATIONS } from '../../utils/constants';
 import { formatDogAge } from '../../utils/dateUtils';
-import { getDogImageUrl } from '../../utils/breedImageUtils';
+import { getDogImageUrl, DEFAULT_DOG_IMAGE } from '../../utils/breedImageUtils';
 
 function formatBadgeDate(dateStr) {
   if (!dateStr) return '';
@@ -28,7 +29,7 @@ function DogCard({ dog }) {
 
   function handleClick() {
     if (isOptimistic) return;
-    try { window.gtag?.('event', 'view_schedule_clicked', { source: 'dog_card' }); } catch {}
+    trackEvent('view_schedule_clicked', { source: 'dog_card' });
     navigate(`/dogs/${dog.id}`);
   }
 
@@ -42,7 +43,7 @@ function DogCard({ dog }) {
           src={imageUrl}
           alt={dog.name}
           className="dog-card-v2__image"
-          onError={(e) => { e.target.src = '/Images/dog_icon.svg'; }}
+          onError={(e) => { if (e.currentTarget.getAttribute('src') !== DEFAULT_DOG_IMAGE) e.currentTarget.src = DEFAULT_DOG_IMAGE; }}
         />
       </div>
 
