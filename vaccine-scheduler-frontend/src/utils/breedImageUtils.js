@@ -22,89 +22,43 @@ const BREED_IMAGES = {
   yorkshire_terrier: '/Images/dog_breeds/yorkshire_terrier.jpg',
 };
 
-const BREED_KEYS = Object.keys(BREED_IMAGES);
-const BREED_VALUES = Object.values(BREED_IMAGES);
+export const DEFAULT_DOG_IMAGE = '/Images/default-dog-avatar.svg';
 
-function getRandomBreedImage(seed) {
-  // Use a stable index derived from the seed so the same dog always gets the same random image
-  let hash = 0;
-  for (let i = 0; i < seed.length; i++) {
-    hash = ((hash << 5) - hash) + seed.charCodeAt(i);
-    hash |= 0;
-  }
-  const index = Math.abs(hash) % BREED_VALUES.length;
-  return BREED_VALUES[index];
+const LABEL_OVERRIDES = { cavalier_king_charles: 'Cavalier King Charles Spaniel', pitbull: 'Pitbull', shih_tzu: 'Shih Tzu' };
+
+export const BREED_SUGGESTIONS = [
+  ...Object.keys(BREED_IMAGES).map(key => LABEL_OVERRIDES[key] || key.split('_').map(word => word[0].toUpperCase() + word.slice(1)).join(' ')),
+  'Mixed Breed',
+  'Unknown',
+].sort((a, b) => a.localeCompare(b));
+
+function normalize(value) {
+  return String(value || '').toLowerCase().replace(/[^a-z]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '');
 }
 
-function normalize(str) {
-  return str.toLowerCase().replace(/[^a-z]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '');
-}
-
-function levenshteinDistance(a, b) {
-  const m = a.length;
-  const n = b.length;
-  const dp = Array.from({ length: m + 1 }, () => Array(n + 1).fill(0));
-
-  for (let i = 0; i <= m; i++) dp[i][0] = i;
-  for (let j = 0; j <= n; j++) dp[0][j] = j;
-
-  for (let i = 1; i <= m; i++) {
-    for (let j = 1; j <= n; j++) {
-      if (a[i - 1] === b[j - 1]) {
-        dp[i][j] = dp[i - 1][j - 1];
-      } else {
-        dp[i][j] = 1 + Math.min(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1]);
-      }
-    }
-  }
-
-  return dp[m][n];
-}
-
-function getBreedImage(breedName) {
-  const input = normalize(breedName);
-  if (!input) return getRandomBreedImage(breedName);
-
-  // Substring match: input contains breed key or breed key contains input
-  for (const key of BREED_KEYS) {
-    if (key.includes(input) || input.includes(key)) {
-      return BREED_IMAGES[key];
-    }
-  }
-
-  // Also check individual words from the input against breed keys
-  const inputWords = input.split('_').filter(Boolean);
-  for (const word of inputWords) {
-    if (word.length < 3) continue;
-    for (const key of BREED_KEYS) {
-      if (key.includes(word)) {
-        return BREED_IMAGES[key];
-      }
-    }
-  }
-
-  // Levenshtein distance fallback
-  let bestKey = null;
-  let bestDist = Infinity;
-
-  for (const key of BREED_KEYS) {
-    const dist = levenshteinDistance(input, key);
-    if (dist < bestDist) {
-      bestDist = dist;
-      bestKey = key;
-    }
-  }
-
-  const threshold = Math.max(3, Math.floor(bestKey.length * 0.4));
-  if (bestDist <= threshold) {
-    return BREED_IMAGES[bestKey];
-  }
-
-  return getRandomBreedImage(input);
-}
+const ALIASES = {
+  pit_bull: 'pitbull',
+  american_pit_bull_terrier: 'pitbull',
+  american_pitbull_terrier: 'pitbull',
+  lab: 'labrador_retriever',
+  labrador: 'labrador_retriever',
+  yellow_lab: 'labrador_retriever',
+  black_lab: 'labrador_retriever',
+  chocolate_lab: 'labrador_retriever',
+  golden: 'golden_retriever',
+  frenchie: 'french_bulldog',
+  husky: 'siberian_husky',
+  yorkie: 'yorkshire_terrier',
+  doberman: 'doberman_pinscher',
+  cavalier_king_charles_spaniel: 'cavalier_king_charles',
+  toy_poodle: 'poodle',
+  miniature_poodle: 'poodle',
+  standard_poodle: 'poodle',
+};
 
 export function getDogImageUrl(dog) {
-  if (dog.image) return dog.image;
-  if (dog.breed) return getBreedImage(dog.breed);
-  return getRandomBreedImage(dog.name || String(dog.id));
+  if (dog?.image) return dog.image;
+  const key = normalize(dog?.breed);
+  const match = Object.hasOwn(ALIASES, key) ? ALIASES[key] : key;
+  return Object.hasOwn(BREED_IMAGES, match) ? BREED_IMAGES[match] : DEFAULT_DOG_IMAGE;
 }
