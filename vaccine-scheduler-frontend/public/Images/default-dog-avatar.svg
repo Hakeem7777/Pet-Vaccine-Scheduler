@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 480" role="img" aria-label="Default dog profile avatar">
+<rect width="640" height="480" fill="#edf4fa"/>
+<circle cx="320" cy="240" r="172" fill="#dce9f4"/>
+<path d="M230 151Q145 95 153 217L169 282Q193 311 228 248M410 151Q495 95 487 217L471 282Q447 311 412 248" fill="#5685a9"/>
+<ellipse cx="320" cy="238" rx="112" ry="125" fill="#82accb"/>
+<ellipse cx="320" cy="294" rx="76" ry="58" fill="#c3d8e8"/>
+<circle cx="275" cy="223" r="12" fill="#25465d"/><circle cx="365" cy="223" r="12" fill="#25465d"/>
+<path d="M297 269Q320 257 343 269Q342 289 320 294Q298 289 297 269" fill="#25465d"/>
+<path d="M320 294Q307 317 286 304M320 294Q333 317 354 304" stroke="#25465d" stroke-width="6" stroke-linecap="round" fill="none"/>
+</svg>
