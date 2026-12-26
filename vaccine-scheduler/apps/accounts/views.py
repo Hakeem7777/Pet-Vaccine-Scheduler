@@ -9,6 +9,8 @@ import string
 from datetime import timedelta
 
 from django.conf import settings
+from django.db import IntegrityError, transaction
+from django.middleware.csrf import get_token
 from django.contrib.auth import authenticate, get_user_model
 from django.contrib.auth.tokens import default_token_generator
 from django.utils import timezone
@@ -105,6 +107,45 @@ class RegisterView(APIView):
                 status=status.HTTP_409_CONFLICT,
             )
 
+        # New clients explicitly opt in; old clients retain the original flow.
+        if request.data.get('defer_verification') is True:
+            email = data['email'].strip().lower()
+            try:
+                with transaction.atomic():
+                    user = User.objects.create(
+                        username=data['username'],
+                        email=email,
+                        password=PendingRegistration.hash_password(data['password']),
+                        first_name=data.get('first_name', ''),
+                        last_name=data.get('last_name', ''),
+                        clinic_name=data.get('clinic_name', ''),
+                        phone=data.get('phone', ''),
+                        email_verified=False,
+                    )
+                    PendingRegistration.objects.filter(email__iexact=email).delete()
+                    pending = PendingRegistration.objects.create(
+                        email=email,
+                        username=user.username,
+                        password_hash='',
+                        referral_code=data.get('referral_code', ''),
+                        otp=''.join(secrets.choice(string.digits) for _ in range(6)),
+                        otp_expires_at=timezone.now() + timedelta(hours=1),
+                    )
+            except IntegrityError:
+                return Response({'detail': 'Unable to create account. Please sign in or try again.'},
+                                status=status.HTTP_409_CONFLICT)
+            sent = False
+            try:
+                if email_service:
+                    sent = bool(email_service.send_otp_email(email, pending.otp, user.username).get('success'))
+            except Exception:
+                logger.exception('Verification email delivery failed')
+            get_token(request)
+            response = Response({'user': UserSerializer(user).data, 'email': email,
+                                 'verification_email_sent': sent}, status=status.HTTP_201_CREATED)
+            _set_auth_cookies(response, RefreshToken.for_user(user))
+            return response
+
         # Generate OTP upfront so it's included in the initial insert
         otp = ''.join(secrets.choice(string.digits) for _ in range(6))
         otp_expires_at = timezone.now() + timedelta(hours=1)
@@ -168,61 +209,60 @@ class VerifyOTPView(APIView):
         # Use uniform error to prevent email enumeration
         generic_error = {'detail': 'Invalid email or verification code.'}
 
-        try:
-            pending = PendingRegistration.objects.get(email=email)
-        except PendingRegistration.DoesNotExist:
-            return Response(generic_error, status=status.HTTP_400_BAD_REQUEST)
-
-        # Check lockout from too many failed attempts
-        if pending.is_otp_locked():
-            return Response(
-                {'detail': 'Too many failed attempts. Please try again later.'},
-                status=status.HTTP_429_TOO_MANY_REQUESTS,
-            )
-
-        if not pending.is_otp_valid(otp):
-            pending.record_failed_otp_attempt()
-            log_audit(request, 'otp_failed', details={'email': email})
-            return Response(generic_error, status=status.HTTP_400_BAD_REQUEST)
-
-        # OTP valid - reset attempts and create user
-        pending.reset_otp_attempts()
-
-        # Create the actual user with the pre-hashed password.
-        user = User.objects.create(
-            username=pending.username,
-            email=User.objects.normalize_email(pending.email),
-            password=pending.password_hash,
-            first_name=pending.first_name,
-            last_name=pending.last_name,
-            clinic_name=pending.clinic_name,
-            phone=pending.phone,
-        )
-
-        # Link referral if a valid referral code was provided
-        if pending.referral_code:
+        with transaction.atomic():
             try:
-                referrer = User.objects.get(referral_code=pending.referral_code)
-                user.referred_by = referrer
-                user.save(update_fields=['referred_by'])
-            except User.DoesNotExist:
-                pass  # Invalid referral code - ignore silently
+                pending = PendingRegistration.objects.select_for_update().get(email__iexact=email)
+            except (PendingRegistration.DoesNotExist, PendingRegistration.MultipleObjectsReturned):
+                return Response(generic_error, status=status.HTTP_400_BAD_REQUEST)
 
-        # Clean up pending registration
-        pending.delete()
+            deferred = not pending.password_hash
+            if deferred:
+                if not request.user.is_authenticated or request.user.email.lower() != pending.email.lower():
+                    return Response(generic_error, status=status.HTTP_400_BAD_REQUEST)
+                user = User.objects.select_for_update().get(pk=request.user.pk)
+                if user.email_verified or user.email.lower() != pending.email.lower():
+                    return Response(generic_error, status=status.HTTP_400_BAD_REQUEST)
+            elif User.objects.filter(email__iexact=pending.email).exists():
+                return Response(generic_error, status=status.HTTP_400_BAD_REQUEST)
+
+            if pending.is_otp_locked():
+                return Response({'detail': 'Too many failed attempts. Please try again later.'},
+                                status=status.HTTP_429_TOO_MANY_REQUESTS)
+            if not pending.is_otp_valid(otp):
+                pending.record_failed_otp_attempt()
+                log_audit(request, 'otp_failed', details={'email': email})
+                return Response(generic_error, status=status.HTTP_400_BAD_REQUEST)
+
+            if deferred:
+                user.email_verified = True
+                user.save(update_fields=['email_verified'])
+            else:
+                user = User.objects.create(
+                    username=pending.username,
+                    email=pending.email.strip().lower(),
+                    password=pending.password_hash,
+                    first_name=pending.first_name,
+                    last_name=pending.last_name,
+                    clinic_name=pending.clinic_name,
+                    phone=pending.phone,
+                    email_verified=True,
+                )
+
+            if pending.referral_code:
+                referrer = User.objects.filter(referral_code=pending.referral_code,
+                                               email_verified=True).exclude(pk=user.pk).first()
+                if referrer:
+                    user.referred_by = referrer
+                    user.save(update_fields=['referred_by'])
+            pending.delete()
 
         log_audit(request, 'otp_verified', user=user, details={'email': email})
-
-        # Add user to Brevo onboarding list (non-blocking)
         from apps.brevo.services import sync_new_user
         sync_new_user(user)
-
-        # Generate JWT tokens and set as cookies
-        refresh = RefreshToken.for_user(user)
-        response = Response({
-            'user': UserSerializer(user).data,
-        }, status=status.HTTP_201_CREATED)
-        _set_auth_cookies(response, refresh)
+        get_token(request)
+        response = Response({'user': UserSerializer(user).data}, status=status.HTTP_200_OK if deferred else status.HTTP_201_CREATED)
+        if not deferred:
+            _set_auth_cookies(response, RefreshToken.for_user(user))
         return response
 
 
@@ -246,18 +286,27 @@ class ResendOTPView(APIView):
             'message': 'If a pending registration exists, a new code has been sent.',
         }
 
+        with transaction.atomic():
+            try:
+                pending = PendingRegistration.objects.select_for_update().get(email__iexact=email)
+            except (PendingRegistration.DoesNotExist, PendingRegistration.MultipleObjectsReturned):
+                return Response(generic_response)
+            if not pending.password_hash:
+                if (not request.user.is_authenticated or request.user.email.lower() != pending.email.lower()
+                        or request.user.email_verified):
+                    return Response(generic_response)
+            if pending.is_otp_locked() or pending.otp_expires_at > timezone.now() + timedelta(minutes=59):
+                return Response({'detail': 'Please wait before requesting another code.'},
+                                status=status.HTTP_429_TOO_MANY_REQUESTS)
+            pending.generate_otp()
+            pending.save()
         try:
-            pending = PendingRegistration.objects.get(email=email)
-        except PendingRegistration.DoesNotExist:
-            return Response(generic_response, status=status.HTTP_200_OK)
-
-        pending.generate_otp()
-        pending.save()
-
-        if email_service:
-            email_service.send_otp_email(email, pending.otp, pending.username)
-
-        return Response(generic_response, status=status.HTTP_200_OK)
+            if email_service and email_service.send_otp_email(pending.email, pending.otp, pending.username).get('success'):
+                return Response(generic_response)
+        except Exception:
+            logger.exception('Verification email resend failed')
+        return Response({'detail': 'Could not send code. Please try again later.'},
+                        status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
 
 @method_decorator(csrf_exempt, name='dispatch')
@@ -449,8 +498,8 @@ class PasswordResetRequestView(APIView):
         }
 
         try:
-            user = User.objects.get(email=email)
-        except User.DoesNotExist:
+            user = User.objects.get(email__iexact=email, email_verified=True)
+        except (User.DoesNotExist, User.MultipleObjectsReturned):
             return Response(generic_response, status=status.HTTP_200_OK)
 
         # Generate reset token
@@ -500,7 +549,7 @@ class PasswordResetConfirmView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        if not default_token_generator.check_token(user, token):
+        if not user.email_verified or not default_token_generator.check_token(user, token):
             return Response(
                 {'detail': 'Reset link has expired or is invalid.'},
                 status=status.HTTP_400_BAD_REQUEST,
