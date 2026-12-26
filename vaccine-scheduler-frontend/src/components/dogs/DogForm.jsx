@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { SEX_CHOICES } from '../../utils/constants';
 import { getToday } from '../../utils/dateUtils';
+import './DogOnboarding.css';
 import {
   MEDICAL_CONDITIONS,
   MEDICATION_CATALOG,
@@ -117,12 +118,12 @@ function DogForm({ dog, onSubmit, onCancel, isLoading }) {
     env_daycare_boarding: false,
     env_travel_shows: false,
     env_tick_exposure: false,
-    health_vaccine_reaction: 'no',
-    health_prescription_meds: 'no',
-    health_chronic_condition: 'no',
-    health_immune_condition: 'no',
-    health_immunosuppressive_meds: 'no',
-    health_pregnant_breeding: 'no',
+    health_vaccine_reaction: '',
+    health_prescription_meds: '',
+    health_chronic_condition: '',
+    health_immune_condition: '',
+    health_immunosuppressive_meds: '',
+    health_pregnant_breeding: '',
     medical_conditions: [],
     medications: {},
   });
@@ -133,40 +134,14 @@ function DogForm({ dog, onSubmit, onCancel, isLoading }) {
   const [imagePreview, setImagePreview] = useState(null);
   const [dragActive, setDragActive] = useState(false);
 
-  // Calculate form completion percentage
+  // Only required profile information contributes to completion.
   const completionPercentage = useMemo(() => {
-    const fields = [
-      { value: formData.name, required: true },
-      { value: formData.breed, required: false },
-      { value: formData.sex, required: false },
-      { value: formData.birth_date, required: true },
-      { value: formData.weight_kg, required: false },
+    const required = [
+      Boolean(formData.name.trim()),
+      Boolean(formData.birth_date && formData.birth_date <= getToday()),
+      ...HEALTH_SCREENING_QUESTIONS.map(q => Boolean(formData[q.key])),
     ];
-    const envSelected = ENVIRONMENT_OPTIONS.some(opt => formData[opt.key]);
-    const healthAnswered = HEALTH_SCREENING_QUESTIONS.some(
-      q => formData[q.key] !== 'no' && formData[q.key] !== 'na'
-    );
-
-    let filled = 0;
-    let total = 0;
-
-    fields.forEach(field => {
-      if (field.required) {
-        total += 2; // Required fields count more
-        if (field.value) filled += 2;
-      } else {
-        total += 1;
-        if (field.value) filled += 1;
-      }
-    });
-
-    total += 1; // Environment section
-    if (envSelected) filled += 1;
-
-    total += 1; // Health screening section
-    if (healthAnswered) filled += 1;
-
-    return Math.round((filled / total) * 100);
+    return Math.round(required.filter(Boolean).length / required.length * 100);
   }, [formData]);
 
   useEffect(() => {
@@ -307,6 +282,7 @@ function DogForm({ dog, onSubmit, onCancel, isLoading }) {
     <div className="dog-form-wrapper">
       {/* Form Header */}
       <div className="dog-form-header">
+        {!dog && <span className="pvc-onboarding-kicker">Dog profile · Create your schedule</span>}
         <h3 className="dog-form-header-title">{dog ? 'Update your dog\'s details' : 'Tell us about your dog'}</h3>
         <p className="dog-form-header-subtitle">
           {dog ? 'Keep your pup\'s information up to date' : 'A few basic details about your dog so we can create a personalized vaccination schedule.'}
@@ -321,14 +297,14 @@ function DogForm({ dog, onSubmit, onCancel, isLoading }) {
             style={{ width: `${completionPercentage}%` }}
           />
         </div>
-        <span className="dog-form-progress-text">{completionPercentage}% Complete</span>
+        <span className="dog-form-progress-text">{completionPercentage}% of required details complete</span>
       </div>
 
       <form onSubmit={handleSubmit} className="dog-form">
         {/* Dog name + Date of Birth row */}
         <div className="form-row">
           <div className="form-group form-group-static">
-            <label htmlFor="name" className="form-label-static">Dog name</label>
+            <label htmlFor="name" className="form-label-static">Dog name *</label>
             <input
               type="text"
               id="name"
@@ -342,7 +318,7 @@ function DogForm({ dog, onSubmit, onCancel, isLoading }) {
           </div>
 
           <div className="form-group form-group-static">
-            <label htmlFor="birth_date" className="form-label-static">Date of Birth</label>
+            <label htmlFor="birth_date" className="form-label-static">Date of birth *</label>
             <input
               type="date"
               id="birth_date"
@@ -355,45 +331,6 @@ function DogForm({ dog, onSubmit, onCancel, isLoading }) {
             />
             {errors.birth_date && <span className="field-error">{errors.birth_date}</span>}
           </div>
-        </div>
-
-        {/* Image Upload */}
-        <div className="form-group image-upload-group">
-          <label className="image-upload-label">Image of dog (optional)</label>
-
-          {imagePreview ? (
-            <div className="image-preview-container">
-              <img src={imagePreview} alt="Dog preview" className="image-preview" />
-              <button type="button" className="image-remove-btn" onClick={removeImage}>
-                <svg viewBox="0 0 20 20" fill="currentColor" width="16" height="16">
-                  <path fillRule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clipRule="evenodd" />
-                </svg>
-              </button>
-            </div>
-          ) : (
-            <div
-              className={`image-dropzone ${dragActive ? 'image-dropzone--active' : ''}`}
-              onDragOver={(e) => { e.preventDefault(); setDragActive(true); }}
-              onDragLeave={() => setDragActive(false)}
-              onDrop={handleImageDrop}
-              onClick={() => document.getElementById('dog-image-input').click()}
-            >
-              <div className="image-dropzone-icon">
-                <img src="/Images/generic_icons/export-icon.svg" alt="Upload" width="24" height="24" />
-              </div>
-              <p className="image-dropzone-text">Click to upload or drag and drop</p>
-              <p className="image-dropzone-subtext">PNG, JPG  (max 100MB)</p>
-              <input
-                id="dog-image-input"
-                type="file"
-                accept="image/png,image/jpeg"
-                onChange={(e) => handleImageSelect(e.target.files?.[0])}
-                style={{ display: 'none' }}
-              />
-            </div>
-          )}
-
-          {errors.image && <span className="field-error">{errors.image}</span>}
         </div>
 
         {/* Sex Field - Pill Selector */}
@@ -413,38 +350,10 @@ function DogForm({ dog, onSubmit, onCancel, isLoading }) {
           </div>
         </div>
 
-        {/* Breed + Weight row */}
-        <div className="form-row">
-          <div className="form-group form-group-static">
-            <label htmlFor="breed" className="form-label-static">Breed</label>
-            <input
-              type="text"
-              id="breed"
-              name="breed"
-              value={formData.breed}
-              onChange={handleChange}
-              placeholder="Enter breed"
-            />
-          </div>
-
-          <div className="form-group form-group-static">
-            <label htmlFor="weight_kg" className="form-label-static">Weight (KG)</label>
-            <input
-              type="number"
-              id="weight_kg"
-              name="weight_kg"
-              value={formData.weight_kg}
-              onChange={handleChange}
-              min="0.1"
-              step="0.1"
-              placeholder="Enter weight"
-            />
-          </div>
-        </div>
-
         {/* Living Environment - Visual Cards */}
         <fieldset className="form-fieldset form-fieldset-env">
           <legend>Living Environment</legend>
+          <p className="health-screening-intro">Select all that apply so we can consider lifestyle-related vaccines.</p>
           <div className="env-card-group">
             {ENVIRONMENT_OPTIONS.map((option) => (
               <label
@@ -472,12 +381,12 @@ function DogForm({ dog, onSubmit, onCancel, isLoading }) {
           <legend>Health Screening</legend>
           <p className="health-screening-intro">
             These questions help identify potential vaccine contraindications.
-            Answer to the best of your knowledge
+            Answer each question to the best of your knowledge. Select Not sure where available if you do not know.
           </p>
 
           {/* Reference Sources */}
-          <div className="health-sources-section">
-            <div className="health-sources-title">Reference Sources</div>
+          <details className="health-sources-section">
+            <summary className="health-sources-title">Reference sources</summary>
             <ul className="health-sources-list">
               {HEALTH_SOURCES.map((source, index) => (
                 <li key={index}>
@@ -488,7 +397,7 @@ function DogForm({ dog, onSubmit, onCancel, isLoading }) {
                 </li>
               ))}
             </ul>
-          </div>
+          </details>
 
           <div className="health-questions">
             {HEALTH_SCREENING_QUESTIONS.map((question) => (
@@ -527,6 +436,7 @@ function DogForm({ dog, onSubmit, onCancel, isLoading }) {
                       <input
                         type="radio"
                         name={question.key}
+                        required
                         value={option.value}
                         checked={formData[question.key] === option.value}
                         onChange={handleChange}
@@ -614,12 +524,85 @@ function DogForm({ dog, onSubmit, onCancel, isLoading }) {
           )}
         </fieldset>
 
+        <details className="pvc-optional-dog-details" open={dog ? true : undefined}>
+          <summary>Add additional details (optional)</summary>
+          <p>You can add a photo, breed and weight later.</p>
+        {/* Breed + Weight row */}
+        <div className="form-row">
+          <div className="form-group form-group-static">
+            <label htmlFor="breed" className="form-label-static">Breed</label>
+            <input
+              type="text"
+              id="breed"
+              name="breed"
+              value={formData.breed}
+              onChange={handleChange}
+              placeholder="Enter breed"
+            />
+          </div>
+
+          <div className="form-group form-group-static">
+            <label htmlFor="weight_kg" className="form-label-static">Weight (KG)</label>
+            <input
+              type="number"
+              id="weight_kg"
+              name="weight_kg"
+              value={formData.weight_kg}
+              onChange={handleChange}
+              min="0.1"
+              step="0.1"
+              placeholder="Enter weight"
+            />
+          </div>
+        </div>
+
+        {/* Image Upload */}
+        <div className="form-group image-upload-group">
+          <label className="image-upload-label">Image of dog (optional)</label>
+
+          {imagePreview ? (
+            <div className="image-preview-container">
+              <img src={imagePreview} alt="Dog preview" className="image-preview" />
+              <button type="button" className="image-remove-btn" onClick={removeImage}>
+                <svg viewBox="0 0 20 20" fill="currentColor" width="16" height="16">
+                  <path fillRule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clipRule="evenodd" />
+                </svg>
+              </button>
+            </div>
+          ) : (
+            <div
+              className={`image-dropzone ${dragActive ? 'image-dropzone--active' : ''}`}
+              onDragOver={(e) => { e.preventDefault(); setDragActive(true); }}
+              onDragLeave={() => setDragActive(false)}
+              onDrop={handleImageDrop}
+              onClick={() => document.getElementById('dog-image-input').click()}
+            >
+              <div className="image-dropzone-icon">
+                <img src="/Images/generic_icons/export-icon.svg" alt="Upload" width="24" height="24" />
+              </div>
+              <p className="image-dropzone-text">Click to upload or drag and drop</p>
+              <p className="image-dropzone-subtext">PNG, JPG  (max 100MB)</p>
+              <input
+                id="dog-image-input"
+                type="file"
+                accept="image/png,image/jpeg"
+                onChange={(e) => handleImageSelect(e.target.files?.[0])}
+                style={{ display: 'none' }}
+              />
+            </div>
+          )}
+
+          {errors.image && <span className="field-error">{errors.image}</span>}
+        </div>
+
+        </details>
+        {!dog && <p className="pvc-dog-guidance">Your schedule is a planning guide. Confirm vaccination history, timing and any health concerns with your veterinarian.</p>}
         <div className="form-actions">
-          <button type="button" className="btn btn-outline" onClick={onCancel}>
+          {onCancel && <button type="button" className="btn btn-outline" onClick={onCancel}>
             Cancel
-          </button>
-          <button type="submit" className="btn btn-primary" disabled={isLoading}>
-            {isLoading ? 'Saving...' : dog ? 'Update' : 'Add Dog'}
+          </button>}
+          <button type="submit" className="btn btn-primary pvc-dog-submit" disabled={isLoading}>
+            {isLoading ? 'Saving...' : dog ? 'Update' : "Create My Dog’s Vaccine Schedule"}
           </button>
         </div>
       </form>
