@@ -1,3 +1,4 @@
+import { trackEvent } from '../../utils/analytics';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
@@ -107,15 +108,13 @@ function RegisterForm({ onSuccess }) {
         attribution = {};
       }
 
-      if (window.gtag) {
-        window.gtag('event', 'registration_submitted', {
+      trackEvent('registration_submitted', {
           method: 'email',
           source: attribution.utm_source || 'direct',
           medium: attribution.utm_medium || '',
           campaign: attribution.utm_campaign || '',
           content: attribution.utm_content || '',
         });
-      }
 
       localStorage.setItem(
         'pvc_registration_attribution',
@@ -127,7 +126,7 @@ function RegisterForm({ onSuccess }) {
       );
 
       if (result.user) {
-        try { window.gtag?.('event', 'sign_up', { method: 'email' }); } catch {}
+        trackEvent('sign_up', { method: 'email' });
         navigate('/home', { replace: true });
         return;
       }
