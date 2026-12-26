@@ -6,6 +6,8 @@ import useDogStore from '../store/useDogStore';
 import useGuestStore from '../store/useGuestStore';
 import useTourStore from '../store/useTourStore';
 import DogList from '../components/dogs/DogList';
+import FirstDogSuccess from '../components/dogs/FirstDogSuccess';
+import EmailVerificationBanner from '../components/auth/EmailVerificationBanner';
 import DogForm from '../components/dogs/DogForm';
 import DocumentUploadModal from '../components/dogs/DocumentUploadModal';
 import Modal from '../components/common/Modal';
@@ -49,6 +51,7 @@ function DashboardPage() {
   const [showSignupPrompt, setShowSignupPrompt] = useState(false);
   const [showUpgradePrompt, setShowUpgradePrompt] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [completedDog, setCompletedDog] = useState(null);
 
   // Fetch dogs only if authenticated
   useEffect(() => {
@@ -97,7 +100,11 @@ function DashboardPage() {
         confirmedDogCount === 0;
 
       try {
-        await addDog(formData);
+        const createdDog = await addDog(formData);
+        if (isFirstRegisteredDog && createdDog?.id) {
+          setCompletedDog(createdDog);
+          try { window.gtag?.('event', 'dog_profile_created', { creation_method: 'manual' }); } catch {}
+        }
 
         // Track the first free schedule created by a registered free user.
         if (
@@ -314,6 +321,8 @@ function DashboardPage() {
       className="dashboard-page"
       data-tour="welcome"
     >
+      {isAuthenticated && completedDog && <FirstDogSuccess dog={completedDog} onDismiss={() => setCompletedDog(null)} />}
+      {isAuthenticated && !completedDog && <EmailVerificationBanner />}
       <div className="page-header">
         <h2>
           {isAuthenticated ? 'My Pets' : 'Your Pet'}
