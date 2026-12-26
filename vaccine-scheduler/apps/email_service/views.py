@@ -9,6 +9,7 @@ from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
+from apps.accounts.permissions import HasVerifiedEmail
 
 from .serializers import SendScheduleEmailSerializer, ContactFormSerializer
 from .services import EmailService
@@ -27,7 +28,7 @@ class SendScheduleEmailView(APIView):
 
     POST /api/email/send-schedule/
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasVerifiedEmail]
 
     def post(self, request):
         """
