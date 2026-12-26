@@ -1,12 +1,27 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import { trackEvent } from '../../utils/analytics';
 import { useAuth } from '../../context/AuthContext';
 import OTPVerificationForm from './OTPVerificationForm';
 import './EmailVerificationBanner.css';
 
-export default function EmailVerificationBanner({ required = false }) {
+export default function EmailVerificationBanner({ required = false, requested = false, onRequestClose }) {
   const { user } = useAuth();
   const [open, setOpen] = useState(false);
   const [dismissed, setDismissed] = useState(false);
+  const dialog = useRef(null);
+  const visible = open || requested;
+  useEffect(() => {
+    if (visible && dialog.current && !dialog.current.open) dialog.current.showModal();
+    if (!visible && dialog.current?.open) dialog.current.close();
+  }, [visible, user?.email_verified]);
+  function close() {
+    setOpen(false);
+    onRequestClose?.();
+  }
+  function start() {
+    trackEvent('verification_started', { source: required ? 'pricing' : 'account_banner' });
+    setOpen(true);
+  }
   const key = 'pvc_verify_dismissed_' + user?.id;
   let sessionDismissed = false;
   try { sessionDismissed = sessionStorage.getItem(key) === '1'; } catch {}
@@ -15,7 +30,7 @@ export default function EmailVerificationBanner({ required = false }) {
   function dismiss() {
     try { sessionStorage.setItem(key, '1'); } catch {}
     setDismissed(true);
-    setOpen(false);
+    close();
   }
 
   return (
@@ -26,11 +41,15 @@ export default function EmailVerificationBanner({ required = false }) {
           <p>{required ? 'Please verify your email before subscribing. You can still explore our plans.' : 'Confirm your email to secure your account and enable eligible vaccination reminders.'}</p>
         </div>
         <div className="pvc-verification__actions">
-          <button type="button" className="btn btn-primary btn-sm" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Close' : 'Verify Email'}</button>
+          <button type="button" className="btn btn-primary btn-sm" aria-haspopup="dialog" onClick={start}>{required ? 'Get Started with Pro Care' : 'Verify Email'}</button>
           {!required && <button type="button" className="btn btn-outline btn-sm" onClick={dismiss}>Remind me later</button>}
         </div>
       </div>
-      {open && <OTPVerificationForm email={user.email} embedded onSuccess={() => setOpen(false)} />}
+      <dialog ref={dialog} className="pvc-verification-dialog" aria-label="Verify your email" onCancel={close} onClose={close}>
+        {visible && <><button type="button" className="pvc-verification-close" aria-label="Close verification" onClick={close}>×</button>
+        <OTPVerificationForm email={user.email} embedded checkout={required} onSuccess={close} />
+        <button type="button" className="btn btn-outline pvc-verification-later" onClick={close}>Maybe later</button></>}
+      </dialog>
     </section>
   );
 }
