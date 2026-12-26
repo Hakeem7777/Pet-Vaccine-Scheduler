@@ -19,6 +19,8 @@ class User(AbstractUser):
     """
     username = models.CharField(max_length=150)
     email = models.EmailField(unique=True)
+    # Existing accounts were created only after OTP verification.
+    email_verified = models.BooleanField(default=True)
 
     USERNAME_FIELD = 'email'
     REQUIRED_FIELDS = ['username']
