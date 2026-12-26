@@ -100,6 +100,19 @@ function PricingPage() {
   const [stripeLoading, setStripeLoading] =
     useState(false);
 
+  const [verificationRequested, setVerificationRequested] = useState(false);
+  const checkoutRef = useRef(null);
+  function startProCare() {
+    trackEvent('pro_upgrade_click', { source: 'pricing_top', feature: requestedFeature || 'general' });
+    if (!isAuthenticated) { navigate('/signup'); return; }
+    if (user?.email_verified === false) {
+      trackEvent('verification_started', { source: 'pricing_top' });
+      setVerificationRequested(true);
+      return;
+    }
+    checkoutRef.current?.scrollIntoView({ block: 'center' });
+    checkoutRef.current?.focus({ preventScroll: true });
+  }
   const [promoOpen, setPromoOpen] = useState(false);
   const [promoCode, setPromoCode] = useState('');
   const [promoLoading, setPromoLoading] = useState(false);
@@ -488,8 +501,9 @@ function PricingPage() {
             </div>
 
             <p className="pricing-tagline">
-              Complete care, zero stress
+              Complete care, less stress
             </p>
+            {!isPaid && <><button type="button" className="btn btn-primary btn-block" onClick={startProCare}>Get Started with Pro Care →</button><p className="pricing-billing-note">Cancel anytime · Secure checkout</p></>}
           </div>
 
           <ul className="pricing-features">
@@ -542,7 +556,7 @@ function PricingPage() {
             </li>
           </ul>
 
-          <div className="pricing-card-action">
+          <div className="pricing-card-action" ref={checkoutRef} tabIndex={-1}>
             {!isAuthenticated ? (
               <button
                 className="btn btn-primary btn-block"
@@ -551,7 +565,7 @@ function PricingPage() {
                 Sign Up &amp; Subscribe
               </button>
             ) : user?.email_verified === false ? (
-              <EmailVerificationBanner required />
+              <EmailVerificationBanner required requested={verificationRequested} onRequestClose={() => setVerificationRequested(false)} />
             ) : isPaid ? (
               <button
                 className="btn btn-outline btn-block"
