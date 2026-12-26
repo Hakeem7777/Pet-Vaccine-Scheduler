@@ -36,6 +36,7 @@ function DogDetailPage() {
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [pastScheduleCount, setPastScheduleCount] = useState(null);
   const [currentSelectedNoncore, setCurrentSelectedNoncore] = useState([]);
   const [triggerExport, setTriggerExport] = useState(null);
   const handleExportReady = useCallback((fn) => setTriggerExport(() => fn), []);
@@ -291,8 +292,8 @@ function DogDetailPage() {
               </p>
             )}
             <p className="vaccination-progress-count">
-              {dog.vaccination_summary?.overdue?.length > 0
-                ? `${dog.vaccination_summary.overdue.length} vaccine(s) overdue`
+              {pastScheduleCount !== null && !isGuestDog
+                ? `${pastScheduleCount} past scheduled dose(s) to review`
                 : 'All vaccines on track'}
             </p>
           </div>
@@ -420,29 +421,8 @@ function DogDetailPage() {
               dog={dog}
               onVaccinationAdded={handleVaccinationUpdate}
               onScheduleLoad={setCurrentSelectedNoncore}
-              onExportReady={handleExportReady}
-            />
-          )}
-        </div>
-
-        <div className="history-section">
-          {isGuestDog ? (
-            <GuestVaccinationList
-              onUpdate={handleVaccinationUpdate}
-              refreshKey={refreshKey}
-            />
-          ) : (
-            <VaccinationList
-              dogId={dogId}
-              onUpdate={handleVaccinationUpdate}
-              refreshKey={refreshKey}
-            />
-          )}
-        </div>
-      </div>
-
-      {/* Pro Care upgrade prompt - authenticated free users only */}
-      {!isGuestDog && isAuthenticated && !isPaid && (
+              onScheduleSummary={setPastScheduleCount}
+              premiumOffer={!isGuestDog && isAuthenticated && !isPaid && (
         <section className="dog-pro-upgrade-card">
           <div className="dog-pro-upgrade-content">
             <div className="dog-pro-upgrade-icon" aria-hidden="true">
@@ -488,6 +468,26 @@ function DogDetailPage() {
           </div>
         </section>
       )}
+              onExportReady={handleExportReady}
+            />
+          )}
+        </div>
+
+        <div className="history-section">
+          {isGuestDog ? (
+            <GuestVaccinationList
+              onUpdate={handleVaccinationUpdate}
+              refreshKey={refreshKey}
+            />
+          ) : (
+            <VaccinationList
+              dogId={dogId}
+              onUpdate={handleVaccinationUpdate}
+              refreshKey={refreshKey}
+            />
+          )}
+        </div>
+      </div>
 
       {/* Documents Section (paid users only, not guest) */}
       {!isGuestDog && (
