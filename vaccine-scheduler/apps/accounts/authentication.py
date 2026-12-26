@@ -4,7 +4,7 @@ Cookie-based JWT authentication for httpOnly cookie tokens.
 Reads JWT access token from httpOnly cookie instead of Authorization header,
 eliminating XSS token theft via localStorage.
 """
-from django.middleware.csrf import CsrfViewMiddleware
+from rest_framework.authentication import CSRFCheck
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
 
@@ -33,7 +33,9 @@ class CookieJWTAuthentication(JWTAuthentication):
     @staticmethod
     def _enforce_csrf(request):
         """Run Django's CSRF check for cookie-authenticated requests."""
-        reason = CsrfViewMiddleware(lambda req: None).process_view(request, None, (), {})
+        check = CSRFCheck(lambda req: None)
+        check.process_request(request)
+        reason = check.process_view(request, None, (), {})
         if reason:
             from rest_framework.exceptions import PermissionDenied
             raise PermissionDenied(f'CSRF validation failed: {reason}')
