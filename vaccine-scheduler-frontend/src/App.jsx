@@ -14,6 +14,7 @@ import Layout from './components/layout/Layout';
 
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
+import VerifyEmailLinkPage from './pages/VerifyEmailLinkPage';
 import VerifyOTPPage from './pages/VerifyOTPPage';
 
 import DashboardPage from './pages/DashboardPage';
@@ -120,6 +121,8 @@ function App() {
                   />
                 }
               />
+
+              <Route path="/verify-email" element={<VerifyEmailLinkPage />} />
 
               <Route
                 path="/verify-otp"
