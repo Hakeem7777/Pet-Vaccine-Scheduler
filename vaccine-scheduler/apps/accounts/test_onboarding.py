@@ -163,3 +163,48 @@ class DeferredRegistrationTests(TestCase):
         self.assertNotEqual(response.cookies['refresh_token'].value, old_refresh)
         strict.cookies['refresh_token'] = old_refresh
         self.assertEqual(strict.post('/api/auth/refresh/', {}, format='json', HTTP_X_CSRFTOKEN=csrf).status_code, 401)
+
+
+    def _link_token(self, user):
+        from apps.accounts.views import _verification_url
+        from urllib.parse import urlsplit, parse_qs
+        pending = PendingRegistration.objects.get(email=user.email)
+        return parse_qs(urlsplit(_verification_url(pending, user)).fragment)['token'][0]
+
+    def test_link_requires_session_and_explicit_post_and_is_single_use(self):
+        self.register()
+        user = User.objects.get(email=self.email)
+        token = self._link_token(user)
+        url = '/api/auth/verify-email-link/'
+        self.assertEqual(APIClient().post(url, {'token': token}, format='json').status_code, 401)
+        self.assertEqual(self.client.get(url).status_code, 405)
+        self.assertFalse(User.objects.get(pk=user.pk).email_verified)
+        with patch('apps.brevo.services.sync_new_user'):
+            response = self.client.post(url, {'token': token}, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(User.objects.get(pk=user.pk).email_verified)
+        self.assertNotIn('access_token', response.cookies)
+        self.assertEqual(self.client.post(url, {'token': token}, format='json').status_code, 400)
+
+    def test_link_rejects_other_account_and_replaced_challenge(self):
+        self.register()
+        user = User.objects.get(email=self.email)
+        token = self._link_token(user)
+        other = User.objects.create_user(email='other@example.test', username='Other', password='Other!Password893')
+        self.client.force_authenticate(user=other)
+        url = '/api/auth/verify-email-link/'
+        self.assertEqual(self.client.post(url, {'token': token}, format='json').status_code, 400)
+        self.client.force_authenticate(user=user)
+        pending = PendingRegistration.objects.get(email=user.email)
+        pending.generate_otp()
+        pending.save()
+        self.assertEqual(self.client.post(url, {'token': token}, format='json').status_code, 400)
+
+    def test_link_expires_after_thirty_minutes(self):
+        from time import time
+        self.register()
+        user = User.objects.get(email=self.email)
+        with patch('django.core.signing.time.time', return_value=time()-1801):
+            token = self._link_token(user)
+        self.assertEqual(self.client.post('/api/auth/verify-email-link/', {'token': token}, format='json').status_code, 400)
+        self.assertFalse(User.objects.get(pk=user.pk).email_verified)
