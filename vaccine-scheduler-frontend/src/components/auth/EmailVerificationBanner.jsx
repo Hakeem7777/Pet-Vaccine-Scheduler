@@ -11,7 +11,15 @@ export default function EmailVerificationBanner({ required = false, requested = 
   const dialog = useRef(null);
   const visible = open || requested;
   useEffect(() => {
-    if (visible && dialog.current && !dialog.current.open) dialog.current.showModal();
+    if (visible && dialog.current && !dialog.current.open) {
+      try {
+        const path = window.location.pathname;
+        if (/^\/(pricing|home|dashboard|dogs\/[0-9]+)$/.test(path) && user?.id) {
+          localStorage.setItem('pvc_verify_return_' + user.id, JSON.stringify({ path, expires: Date.now() + 1800000 }));
+        }
+      } catch {}
+      dialog.current.showModal();
+    }
     if (!visible && dialog.current?.open) dialog.current.close();
   }, [visible, user?.email_verified]);
   function close() {
