@@ -6,7 +6,7 @@ from datetime import timedelta
 
 from dateutil import parser as date_parser
 from django.conf import settings
-from django.db import models
+from django.db import models, transaction
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.utils.decorators import method_decorator
@@ -680,25 +680,20 @@ class StripeWebhookView(APIView):
         event_id = event['id']
         event_type = event['type']
 
-        # Deduplicate
-        if StripeWebhookEvent.objects.filter(event_id=event_id).exists():
-            return Response(status=status.HTTP_200_OK)
-
-        # Store event
-        StripeWebhookEvent.objects.create(
-            event_id=event_id,
-            event_type=event_type,
-            payload=event,
-            processed=False,
-        )
-
-        # Process event
+        # Failed processing must remain retryable. Serialize duplicate deliveries.
         try:
-            self._process_event(event_type, event['data']['object'])
-            StripeWebhookEvent.objects.filter(event_id=event_id).update(processed=True)
+            with transaction.atomic():
+                stored, _ = StripeWebhookEvent.objects.select_for_update().get_or_create(
+                    event_id=event_id,
+                    defaults={'event_type': event_type, 'payload': event, 'processed': False},
+                )
+                if not stored.processed:
+                    self._process_event(event_type, event['data']['object'])
+                    stored.processed = True
+                    stored.save(update_fields=['processed'])
         except Exception:
             logger.exception("Failed to process Stripe webhook event %s", event_id)
-
+            return Response(status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         return Response(status=status.HTTP_200_OK)
 
     def _process_event(self, event_type, obj):
