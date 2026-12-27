@@ -26,6 +26,14 @@ class StagingAccessMiddleware:
         # Render health checks carry no credentials. Exempt only this endpoint.
         if request.path == '/api/health/' and request.method in ('GET', 'HEAD'):
             return self.get_response(request)
+        # Only the exact Stripe POST endpoint may bypass the browser gate.
+        # The view independently validates the raw-body Stripe signature.
+        from django.conf import settings
+        if (request.path == '/api/subscriptions/stripe/webhook/'
+                and request.method == 'POST'
+                and settings.STRIPE_WEBHOOK_SECRET
+                and request.headers.get('Stripe-Signature')):
+            return self.get_response(request)
         try:
             scheme, encoded = request.headers.get('Authorization', '').split(' ', 1)
             if scheme.lower() != 'basic':
