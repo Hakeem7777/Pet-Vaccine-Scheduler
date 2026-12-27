@@ -21,6 +21,14 @@ export default function VerifyEmailLinkPage() {
       await refreshUser();
       setDone(true);
       trackEvent('email_verified', { method: 'link' });
+      let destination = null;
+      try {
+        const key = 'pvc_verify_return_' + user.id;
+        const saved = JSON.parse(localStorage.getItem(key) || 'null');
+        localStorage.removeItem(key);
+        if (saved && saved.expires > Date.now() && /^\/(pricing|home|dashboard|dogs\/[0-9]+)$/.test(saved.path)) destination = saved.path;
+      } catch {}
+      if (destination) navigate(destination, { replace: true });
     } catch {
       setError('Unable to verify this link. Open it in the browser where you registered, or request a new verification email.');
     } finally {
