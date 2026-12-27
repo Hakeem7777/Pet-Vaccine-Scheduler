@@ -17,3 +17,13 @@ if not os.getenv('ALLOWED_HOSTS') or not os.getenv('FRONTEND_URL'):
     raise ImproperlyConfigured('Set the staging hostname and frontend URL explicitly.')
 
 MIDDLEWARE = [*MIDDLEWARE, 'config.staging_middleware.NoIndexMiddleware']
+
+# Access gate is required before enabling outbound email.
+_access_user = os.getenv('PVC_STAGING_ACCESS_USER', '')
+_access_password = os.getenv('PVC_STAGING_ACCESS_PASSWORD', '')
+if _access_user or _access_password or os.getenv('RESEND_API_KEY'):
+    if not _access_user or ':' in _access_user or len(_access_password) < 24:
+        raise ImproperlyConfigured('Set staging access username and a unique password of at least 24 characters.')
+    MIDDLEWARE = ['config.staging_middleware.StagingAccessMiddleware', *MIDDLEWARE]
+if os.getenv('RESEND_API_KEY') and not os.getenv('PVC_STAGING_EMAIL_ALLOWLIST', '').strip():
+    raise ImproperlyConfigured('Staging email requires a recipient allowlist.')
