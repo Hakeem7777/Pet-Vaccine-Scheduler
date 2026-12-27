@@ -21,9 +21,17 @@ MIDDLEWARE = [*MIDDLEWARE, 'config.staging_middleware.NoIndexMiddleware']
 # Access gate is required before enabling outbound email.
 _access_user = os.getenv('PVC_STAGING_ACCESS_USER', '')
 _access_password = os.getenv('PVC_STAGING_ACCESS_PASSWORD', '')
-if _access_user or _access_password or os.getenv('RESEND_API_KEY'):
+if _access_user or _access_password or os.getenv('RESEND_API_KEY') or os.getenv('STRIPE_SECRET_KEY'):
     if not _access_user or ':' in _access_user or len(_access_password) < 24:
         raise ImproperlyConfigured('Set staging access username and a unique password of at least 24 characters.')
     MIDDLEWARE = ['config.staging_middleware.StagingAccessMiddleware', *MIDDLEWARE]
 if os.getenv('RESEND_API_KEY') and not os.getenv('PVC_STAGING_EMAIL_ALLOWLIST', '').strip():
     raise ImproperlyConfigured('Staging email requires a recipient allowlist.')
+
+if os.getenv('STRIPE_SECRET_KEY'):
+    if not os.getenv('STRIPE_PUBLISHABLE_KEY', '').startswith('pk_test_'):
+        raise ImproperlyConfigured('Staging requires a Stripe test publishable key.')
+    if not os.getenv('STRIPE_PRO_MONTHLY_PRICE_ID', '').startswith('price_'):
+        raise ImproperlyConfigured('Set the sandbox recurring price ID.')
+    if not os.getenv('STRIPE_WEBHOOK_SECRET', '').startswith('whsec_'):
+        raise ImproperlyConfigured('Set the sandbox webhook signing secret.')
