@@ -28,6 +28,18 @@ class EmailService:
 
         resend.api_key = self.api_key
 
+    def _send(self, payload):
+        # Never redirect messages (which could disclose OTPs). Reject non-test recipients.
+        if os.environ.get('DJANGO_SETTINGS_MODULE') == 'config.settings.staging':
+            allowed = {v.strip().lower() for v in os.environ.get('PVC_STAGING_EMAIL_ALLOWLIST', '').split(',') if v.strip()}
+            recipients = []
+            for field in ('to', 'cc', 'bcc'):
+                values = payload.get(field) or []
+                recipients.extend([values] if isinstance(values, str) else values)
+            if not recipients or any(not isinstance(v, str) or v.strip().lower() not in allowed for v in recipients):
+                raise ValueError('Staging email recipient is not allowlisted')
+        return resend.Emails.send(payload)
+
     def _get_admin_email(self):
         """Get the admin notification email from environment."""
         return os.environ.get('CONTACT_ADMIN_EMAIL')
@@ -89,7 +101,7 @@ class EmailService:
 
         # Send email
         try:
-            response = resend.Emails.send({
+            response = self._send({
                 "from": self.from_email,
                 "to": to_emails,
                 "subject": f"Vaccination Schedule for {dog_name}",
@@ -245,7 +257,7 @@ You are receiving this because you enabled vaccination reminders.
 """
 
         try:
-            response = resend.Emails.send({
+            response = self._send({
                 "from": self.from_email,
                 "to": [to_email],
                 "subject": f"[{subject_prefix}] {vaccine_name} for {dog_name} - {due_date}",
@@ -411,7 +423,7 @@ You are receiving this because you enabled vaccination reminders.
 """
 
         try:
-            response = resend.Emails.send({
+            response = self._send({
                 "from": self.from_email,
                 "to": [to_email],
                 "subject": subject,
@@ -576,7 +588,7 @@ You are receiving this because you enabled vaccination reminders.
 """
 
         try:
-            response = resend.Emails.send({
+            response = self._send({
                 "from": self.from_email,
                 "to": [to_email],
                 "subject": subject,
@@ -909,7 +921,7 @@ PetVaxCalendar - Dog Vaccination Scheduler
 """
 
         try:
-            response = resend.Emails.send({
+            response = self._send({
                 "from": self.from_email,
                 "to": [to_email],
                 "subject": "We've Received Your Message - PetVaxCalendar",
@@ -1037,7 +1049,7 @@ Sent from PetVaxCalendar Contact Form
 """
 
         try:
-            response = resend.Emails.send({
+            response = self._send({
                 "from": self.from_email,
                 "to": [admin_email],
                 "reply_to": email,
@@ -1148,7 +1160,7 @@ PetVaxCalendar Admin Notification
 """
 
         try:
-            response = resend.Emails.send({
+            response = self._send({
                 "from": self.from_email,
                 "to": [admin_email],
                 "subject": f"[New Subscription] {username} - {plan}",
@@ -1252,7 +1264,7 @@ PetVaxCalendar Admin Notification
 """
 
         try:
-            response = resend.Emails.send({
+            response = self._send({
                 "from": self.from_email,
                 "to": [admin_email],
                 "subject": f"[Cancellation] {username} cancelled Pro Care",
@@ -1401,7 +1413,7 @@ PetVaxCalendar - Dog Vaccination Scheduler
 """
 
         try:
-            response = resend.Emails.send({
+            response = self._send({
                 "from": self.from_email,
                 "to": [to_email],
                 "subject": "Your Pro Care Subscription Has Been Cancelled - PetVaxCalendar",
@@ -1617,7 +1629,7 @@ PetVaxCalendar - Dog Vaccination Scheduler
 """
 
         try:
-            response = resend.Emails.send({
+            response = self._send({
                 "from": self.from_email,
                 "to": [to_email],
                 "subject": "Welcome to Pro Care! - PetVaxCalendar",
@@ -1702,7 +1714,7 @@ PetVaxCalendar - Dog Vaccination Scheduler
 """
 
         try:
-            response = resend.Emails.send({
+            response = self._send({
                 "from": self.from_email,
                 "to": [to_email],
                 "subject": f"Re: {original_subject} - PetVaxCalendar",
@@ -1803,7 +1815,7 @@ PetVaxCalendar - Dog Vaccination Scheduler
 """
 
         try:
-            response = resend.Emails.send({
+            response = self._send({
                 "from": self.from_email,
                 "to": [to_email],
                 "subject": "Reset Your Password - PetVaxCalendar",
@@ -1903,7 +1915,7 @@ PetVaxCalendar - Dog Vaccination Scheduler
 """
 
         try:
-            response = resend.Emails.send({
+            response = self._send({
                 "from": self.from_email,
                 "to": [to_email],
                 "subject": "Verify Your Email - PetVaxCalendar",
