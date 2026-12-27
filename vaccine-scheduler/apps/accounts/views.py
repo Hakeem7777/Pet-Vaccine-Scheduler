@@ -5,6 +5,9 @@ All auth endpoints set JWT tokens as httpOnly cookies instead of
 returning them in the response body, eliminating XSS token theft.
 """
 import secrets
+from django.core.signing import TimestampSigner, BadSignature
+from django.utils.crypto import salted_hmac
+from urllib.parse import urlencode
 import string
 from datetime import timedelta
 
@@ -84,6 +87,60 @@ def _clear_auth_cookies(response):
     response.delete_cookie('refresh_token', path='/api/auth/')
 
 
+# Link is bound to this specific pending challenge and account password.
+def _verification_fingerprint(pending, user):
+    value = f'{pending.pk}:{pending.otp}:{pending.otp_expires_at.isoformat()}:{user.pk}:{user.password}'
+    return salted_hmac('pvc-email-verification-challenge', value, algorithm='sha256').hexdigest()
+
+
+def _verification_url(pending, user):
+    token = TimestampSigner(salt='pvc-email-verification-v1').sign_object({
+        'uid': user.pk, 'challenge': _verification_fingerprint(pending, user),
+    })
+    return settings.FRONTEND_URL.rstrip('/') + '/verify-email#' + urlencode({'token': token})
+
+
+class VerifyEmailLinkView(APIView):
+    # Require the account's existing authenticated session. An email link alone
+    # must not upgrade an attacker-created account or create a login session.
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [AuthRateThrottle, OTPVerifyThrottle]
+
+    def post(self, request):
+        error = {'detail': 'This link is invalid or expired. Request a new verification email.'}
+        token = request.data.get('token')
+        if not isinstance(token, str) or len(token) > 2048:
+            return Response(error, status=400)
+        try:
+            data = TimestampSigner(salt='pvc-email-verification-v1').unsign_object(token, max_age=1800)
+            if data['uid'] != request.user.pk:
+                return Response(error, status=400)
+            with transaction.atomic():
+                pending = PendingRegistration.objects.select_for_update().get(email__iexact=request.user.email)
+                user = User.objects.select_for_update().get(pk=request.user.pk, is_active=True)
+                if (pending.password_hash or user.email_verified or pending.is_otp_locked()
+                        or pending.otp_expires_at <= timezone.now()
+                        or not secrets.compare_digest(data['challenge'], _verification_fingerprint(pending, user))):
+                    return Response(error, status=400)
+                user.email_verified = True
+                user.save(update_fields=['email_verified'])
+                if pending.referral_code:
+                    referrer = User.objects.filter(referral_code=pending.referral_code, email_verified=True).exclude(pk=user.pk).first()
+                    if referrer:
+                        user.referred_by = referrer
+                        user.save(update_fields=['referred_by'])
+                pending.delete()
+        except (BadSignature, KeyError, TypeError, ValueError, PendingRegistration.DoesNotExist,
+                PendingRegistration.MultipleObjectsReturned, User.DoesNotExist):
+            return Response(error, status=400)
+        log_audit(request, 'email_link_verified', user=user)
+        from apps.brevo.services import sync_new_user
+        sync_new_user(user)
+        response = Response({'user': UserSerializer(user).data})
+        response['Cache-Control'] = 'no-store'
+        return response
+
+
 # ── Auth Views ────────────────────────────────────────────────────
 
 @method_decorator(csrf_exempt, name='dispatch')
@@ -141,7 +198,7 @@ class RegisterView(APIView):
             sent = False
             try:
                 if email_service:
-                    sent = bool(email_service.send_otp_email(email, pending.otp, user.username).get('success'))
+                    sent = bool(email_service.send_otp_email(email, pending.otp, user.username, verification_url=_verification_url(pending, user)).get('success'))
             except Exception:
                 logger.exception('Verification email delivery failed')
             get_token(request)
@@ -310,8 +367,9 @@ class ResendOTPView(APIView):
                                 status=status.HTTP_429_TOO_MANY_REQUESTS)
             pending.generate_otp()
             pending.save()
+            link = _verification_url(pending, request.user) if not pending.password_hash else None
         try:
-            if email_service and email_service.send_otp_email(pending.email, pending.otp, pending.username).get('success'):
+            if email_service and email_service.send_otp_email(pending.email, pending.otp, pending.username, verification_url=link).get('success'):
                 return Response(generic_response)
         except Exception:
             logger.exception('Verification email resend failed')
