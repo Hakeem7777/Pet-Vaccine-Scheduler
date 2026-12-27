@@ -1834,7 +1834,7 @@ PetVaxCalendar - Dog Vaccination Scheduler
                 'message': str(e)
             }
 
-    def send_otp_email(self, to_email: str, otp: str, username: str = '') -> dict:
+    def send_otp_email(self, to_email: str, otp: str, username: str = '', verification_url: Optional[str] = None) -> dict:
         """
         Send OTP verification email for account registration.
 
@@ -1846,7 +1846,13 @@ PetVaxCalendar - Dog Vaccination Scheduler
         Returns:
             dict with success status and message
         """
-        display_name = username or to_email
+        from html import escape
+        display_name = escape(username or to_email)
+        link_html = ''
+        link_text = ''
+        if verification_url:
+            link_html = f'<p>Open this link in the browser where you are signed in, then confirm your email.</p><p style="text-align:center"><a style="display:inline-block;background:#006D9C;color:white;padding:14px 24px;border-radius:8px;text-decoration:none" href="{escape(verification_url, quote=True)}">Verify My Email Address</a></p><p>Link expires in 30 minutes. Alternatively, use the code below.</p>'
+            link_text = f'Open in your signed-in browser and confirm: {verification_url}\nLink expires in 30 minutes. Alternatively, use the code below.\n'
 
         html_content = f"""
 <!DOCTYPE html>
@@ -1874,6 +1880,7 @@ PetVaxCalendar - Dog Vaccination Scheduler
                     Hi {display_name},
                 </p>
                 <p style="margin: 0 0 20px; font-size: 16px; line-height: 1.6;">
+                    {link_html}
                     Your verification code is:
                 </p>
                 <div style="text-align: center; margin: 30px 0;">
@@ -1906,6 +1913,7 @@ PetVaxCalendar - Dog Vaccination Scheduler
 
 Hi {display_name},
 
+{link_text}
 Your verification code is: {otp}
 
 This code expires in 1 hour. If you did not request this, please ignore this email.
