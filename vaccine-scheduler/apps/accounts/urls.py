@@ -6,6 +6,7 @@ from django.urls import path
 from .views import (
     RegisterView,
     VerifyOTPView,
+    VerifyEmailLinkView,
     ResendOTPView,
     LoginView,
     UserProfileView,
@@ -21,6 +22,7 @@ app_name = 'accounts'
 urlpatterns = [
     # Registration + OTP verification
     path('register/', RegisterView.as_view(), name='register'),
+    path('verify-email-link/', VerifyEmailLinkView.as_view(), name='verify_email_link'),
     path('verify-otp/', VerifyOTPView.as_view(), name='verify_otp'),
     path('resend-otp/', ResendOTPView.as_view(), name='resend_otp'),
 
