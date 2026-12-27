@@ -54,7 +54,7 @@ function OTPVerificationForm({ email, onSuccess, embedded = false, checkout = fa
       <h2>Verify Your Email</h2>
 
       <p style={{ textAlign: 'center', color: '#5f6b76', marginBottom: '1.5rem' }}>
-        {checkout ? 'Enter your six-digit code to unlock checkout. Request a new code if needed.' : 'Enter your six-digit code or request a new one.'}<br />
+        {checkout ? 'Open the verification link in your email to unlock checkout, or enter the six-digit code below.' : 'Open the verification link in your email, or enter the six-digit code below.'}<br />
         <strong>{email}</strong>
       </p>
 
@@ -97,7 +97,7 @@ function OTPVerificationForm({ email, onSuccess, embedded = false, checkout = fa
       </button>
 
       <p className="auth-link">
-        Didn't receive the code?{' '}
+        Didn't receive the email?{' '}
         <button
           type="button"
           onClick={handleResend}
@@ -112,7 +112,7 @@ function OTPVerificationForm({ email, onSuccess, embedded = false, checkout = fa
             font: 'inherit',
           }}
         >
-          {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend code'}
+          {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend email'}
         </button>
       </p>
 
