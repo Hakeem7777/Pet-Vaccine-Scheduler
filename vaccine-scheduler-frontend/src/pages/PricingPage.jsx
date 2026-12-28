@@ -102,6 +102,8 @@ function PricingPage() {
 
   const [verificationRequested, setVerificationRequested] = useState(false);
   const checkoutRef = useRef(null);
+  const stripeInFlight = useRef(false);
+  const [checkoutError, setCheckoutError] = useState('');
   function startProCare() {
     trackEvent('pro_upgrade_click', { source: 'pricing_top', feature: requestedFeature || 'general' });
     if (!isAuthenticated) { navigate('/signup'); return; }
@@ -212,7 +214,10 @@ function PricingPage() {
   }
 
   async function handleStripeCheckout() {
+    if (stripeInFlight.current) return;
+    stripeInFlight.current = true;
     setStripeLoading(true);
+    setCheckoutError('');
     setError(null);
 
     try {
@@ -226,6 +231,7 @@ function PricingPage() {
             `${currentUrl}/pricing`,
         });
 
+      if (!checkout_url || !checkout_url.startsWith('https://checkout.stripe.com/')) throw new Error('Missing secure checkout URL');
       const checkoutParams = {
         value: 19.99,
         currency: 'USD',
@@ -262,11 +268,9 @@ function PricingPage() {
       );
 
       window.location.href = checkout_url;
-    } catch {
-      setError(
-        'Failed to start checkout. Please try again.'
-      );
-
+    } catch (err) {
+      setCheckoutError(err.response?.status === 409 ? 'Your account already has an active subscription. Refresh this page to see your benefits.' : 'Unable to open secure checkout. Please try again or contact support@petvaxcalendar.com.');
+      stripeInFlight.current = false;
       setStripeLoading(false);
     }
   }
@@ -645,7 +649,7 @@ function PricingPage() {
                   stripeLoading ||
                   processingPlan === 'pro'
                     ? (
-                      <LoadingSpinner />
+                      <button className="btn btn-primary btn-block" disabled aria-busy="true">Opening secure checkout…</button>
                     ) : (
                       <button
                         className="btn btn-primary btn-block"
@@ -655,6 +659,8 @@ function PricingPage() {
                       </button>
                     )
                 )}
+
+                {paymentMethod === 'stripe' && checkoutError && <p role="alert" className="error-message">{checkoutError}</p>}
 
                 {paymentMethod === 'paypal' && (
                   processingPlan === 'pro' ||
