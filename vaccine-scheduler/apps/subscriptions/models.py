@@ -53,6 +53,8 @@ class Subscription(models.Model):
 
     @property
     def is_active(self):
+        if self.payment_provider == 'stripe' and self.status != 'active':
+            return False
         if self.status not in ('active', 'pending'):
             return False
         if self.current_period_end and self.current_period_end < timezone.now():
