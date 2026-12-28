@@ -530,8 +530,8 @@ class CancelSubscriptionView(APIView):
         sub.status = 'cancelled'
         sub.cancelled_at = timezone.now()
         sub.paypal_subscription_id = None
-        sub.stripe_subscription_id = None
-        update_fields = ['status', 'cancelled_at', 'paypal_subscription_id', 'stripe_subscription_id', 'updated_at']
+        # Retain Stripe ID to recognize delayed checkout callbacks.
+        update_fields = ['status', 'cancelled_at', 'paypal_subscription_id', 'updated_at']
         if refunded:
             update_fields += ['refunded_at', 'refund_amount', 'refund_id']
         sub.save(update_fields=update_fields)
@@ -575,6 +575,8 @@ class CreateStripeCheckoutView(APIView):
     permission_classes = [IsAuthenticated, HasVerifiedEmail]
 
     def post(self, request):
+        if Subscription.objects.filter(user=request.user, status='active').exists():
+            return Response({'error': 'You already have an active subscription.'}, status=status.HTTP_409_CONFLICT)
         serializer = CreateStripeCheckoutSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
@@ -662,7 +664,7 @@ class VerifyStripeCheckoutView(APIView):
             )
 
         sub, created = _activate_subscription_from_checkout(session_data)
-        if sub is None:
+        if sub is None or not sub.is_active:
             return Response(
                 {'error': 'Could not activate subscription.'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -736,6 +738,8 @@ class StripeWebhookView(APIView):
         except Subscription.DoesNotExist:
             return
 
+        if sub.status in ('cancelled', 'expired'):
+            return
         stripe_status = subscription.get('status', '')
         status_map = {
             'active': 'active',
