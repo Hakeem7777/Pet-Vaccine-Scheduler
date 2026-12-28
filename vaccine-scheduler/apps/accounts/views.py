@@ -353,10 +353,17 @@ class ResendOTPView(APIView):
             'message': 'If a pending registration exists, a new code has been sent.',
         }
 
+        own_account = (request.user.is_authenticated and
+                       request.user.email.lower() == email.strip().lower())
         with transaction.atomic():
             try:
                 pending = PendingRegistration.objects.select_for_update().get(email__iexact=email)
             except (PendingRegistration.DoesNotExist, PendingRegistration.MultipleObjectsReturned):
+                # Do not disclose account state to anonymous or unrelated callers.
+                if own_account and not request.user.email_verified:
+                    logger.warning('Verification challenge missing or ambiguous for authenticated account')
+                    return Response({'detail': 'Your verification request is unavailable. Please contact support.'},
+                                    status=status.HTTP_409_CONFLICT)
                 return Response(generic_response)
             if not pending.password_hash:
                 if (not request.user.is_authenticated or request.user.email.lower() != pending.email.lower()
@@ -370,9 +377,12 @@ class ResendOTPView(APIView):
             link = _verification_url(pending, request.user) if not pending.password_hash else None
         try:
             if email_service and email_service.send_otp_email(pending.email, pending.otp, pending.username, verification_url=link).get('success'):
+                if own_account:
+                    return Response({'message': 'Verification email sent. Check your inbox.'})
                 return Response(generic_response)
+            logger.warning('Verification email delivery unsuccessful; provider unavailable or recipient restricted')
         except Exception:
-            logger.exception('Verification email resend failed')
+            logger.warning('Verification email resend raised an exception')
         return Response({'detail': 'Could not send code. Please try again later.'},
                         status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
