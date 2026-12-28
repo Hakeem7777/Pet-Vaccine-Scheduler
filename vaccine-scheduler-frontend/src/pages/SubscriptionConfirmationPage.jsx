@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate, useLocation, useSearchParams, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import confetti from 'canvas-confetti';
@@ -17,6 +17,7 @@ const FEATURES = [
   'Calendar sync (Google, Apple, Outlook)',
   'Automated email reminders',
   'Multi-pet dashboard',
+  'Vaccination document storage',
   'AI-powered vaccine assistant',
   'Ad-free experience',
 ];
@@ -89,10 +90,13 @@ function SubscriptionConfirmationPage() {
   const {
     refreshUser,
     isPaid,
+    user,
   } = useAuth();
 
-  const [stripeReady, setStripeReady] =
-    useState(false);
+  const [stripeReady, setStripeReady] = useState(false);
+  const [stripeVerified, setStripeVerified] = useState(false);
+  const refreshRef = useRef(refreshUser);
+  refreshRef.current = refreshUser;
 
   const isStripeReturn =
     searchParams.has('session_id');
@@ -100,7 +104,7 @@ function SubscriptionConfirmationPage() {
   const stripeSessionId =
     searchParams.get('session_id');
 
-  const state =
+  const state = useMemo(() =>
     location.state ||
     (
       isStripeReturn
@@ -112,56 +116,24 @@ function SubscriptionConfirmationPage() {
             paymentMethod: 'stripe',
           }
         : null
-    );
+    ), [location.state, isStripeReturn]);
 
-  // Verify checkout session and refresh user data on Stripe return.
+  // Confirm the specific Stripe session before showing success or tracking revenue.
   useEffect(() => {
     let cancelled = false;
-
-    if (
-      isStripeReturn &&
-      !stripeReady
-    ) {
-      verifyStripeCheckout(
-        stripeSessionId
-      )
-        .catch((err) => {
-          console.warn(
-            'Stripe checkout verification failed (webhook may handle it):',
-            err
-          );
+    if (isStripeReturn) {
+      verifyStripeCheckout(stripeSessionId)
+        .then(async () => {
+          await refreshRef.current();
+          if (!cancelled) setStripeVerified(true);
         })
-        .finally(() => {
-          if (!cancelled) {
-            refreshUser()
-              .then(() => {
-                if (!cancelled) {
-                  setStripeReady(true);
-                }
-              })
-              .catch((err) => {
-                console.warn(
-                  'Failed to refresh user after Stripe checkout:',
-                  err
-                );
-
-                if (!cancelled) {
-                  setStripeReady(true);
-                }
-              });
-          }
-        });
+        .catch(() => {})
+        .finally(() => { if (!cancelled) setStripeReady(true); });
     }
+    return () => { cancelled = true; };
+  }, [isStripeReturn, stripeSessionId]);
 
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    isStripeReturn,
-    stripeReady,
-    refreshUser,
-    stripeSessionId,
-  ]);
+  const confirmed = isPaid && (!isStripeReturn || (stripeReady && stripeVerified));
 
   // Track the successful subscription conversion once.
   useEffect(() => {
@@ -177,7 +149,7 @@ function SubscriptionConfirmationPage() {
     }
 
     // Only count the conversion once the account reflects Pro status.
-    if (!isPaid) {
+    if (!confirmed) {
       return;
     }
 
@@ -264,11 +236,12 @@ function SubscriptionConfirmationPage() {
     state,
     isStripeReturn,
     stripeReady,
-    isPaid,
+    confirmed,
     stripeSessionId,
   ]);
 
   const fireConfetti = useCallback(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     confetti({
       particleCount: 80,
       spread: 70,
@@ -327,6 +300,7 @@ function SubscriptionConfirmationPage() {
       return;
     }
 
+    if (!confirmed) return;
     const timer =
       setTimeout(
         fireConfetti,
@@ -339,11 +313,14 @@ function SubscriptionConfirmationPage() {
     state,
     navigate,
     fireConfetti,
+    confirmed,
   ]);
 
   if (!state) {
     return null;
   }
+
+  if (!confirmed) return <PageTransition className="confirmation-page"><h1>{isStripeReturn && !stripeReady ? 'Confirming your payment…' : 'Subscription not yet confirmed'}</h1><p>{isStripeReturn && !stripeReady ? 'Checking your subscription securely.' : 'If you completed payment, do not pay again. Refresh this page to check your membership or contact support@petvaxcalendar.com.'}</p><Link to="/home">Return to My Pets</Link></PageTransition>;
 
   const {
     plan,
@@ -432,8 +409,7 @@ function SubscriptionConfirmationPage() {
           className="confirmation-subtitle"
           variants={itemVariants}
         >
-          Your subscription is now active. A confirmation
-          email has been sent to your inbox.
+          {user?.first_name ? `Thank you, ${user.first_name}! ` : 'Thank you! '}Your Pro Care membership is active. Keep your dogs’ vaccination records and reminders organized in one place.
         </motion.p>
 
         <motion.div
@@ -551,7 +527,7 @@ function SubscriptionConfirmationPage() {
             to="/home"
             className="btn btn-primary confirmation-btn-primary"
           >
-            Go to Dashboard
+            Explore My Pro Care Benefits
           </Link>
 
           <Link
