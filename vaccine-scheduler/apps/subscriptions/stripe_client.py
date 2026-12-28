@@ -1,4 +1,6 @@
 import logging
+import hashlib
+import time
 
 import stripe
 from django.conf import settings
@@ -11,7 +13,12 @@ _client = stripe.StripeClient(settings.STRIPE_SECRET_KEY)
 
 def create_checkout_session(price_id, user, success_url, cancel_url):
     """Create a Stripe Checkout Session for a subscription."""
+    # Coalesce repeated requests across tabs/workers within the same short window.
+    # Durable checkout-attempt tracking remains necessary for cross-window retries.
+    identity = f'{user.pk}:{price_id}:{success_url}:{cancel_url}:{int(time.time()) // 1800}'
+    request_key = 'pvc-checkout-' + hashlib.sha256(identity.encode()).hexdigest()
     session = stripe.checkout.Session.create(
+        idempotency_key=request_key,
         mode='subscription',
         payment_method_types=['card'],
         customer_email=user.email,
