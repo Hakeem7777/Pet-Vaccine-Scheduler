@@ -62,3 +62,30 @@ class StripeSafetyTests(TestCase):
         self.assertEqual(self.send_event(event).status_code, 200)
         self.assertEqual(process.call_count, 2)
         self.assertTrue(StripeWebhookEvent.objects.get(event_id='evt_retry').processed)
+
+
+    def test_staging_gate_only_allows_signed_webhook_path_and_health(self):
+        from django.test import RequestFactory
+        from django.http import HttpResponse
+        from config.staging_middleware import StagingAccessMiddleware
+        factory = RequestFactory()
+        with patch.dict('os.environ', {'PVC_STAGING_ACCESS_USER': 'test', 'PVC_STAGING_ACCESS_PASSWORD': 'test-only-password-not-a-secret'}):
+            gate = StagingAccessMiddleware(lambda request: HttpResponse('reached'))
+        path = '/api/subscriptions/stripe/webhook/'
+        self.assertEqual(gate(factory.post(path)).status_code, 401)
+        self.assertEqual(gate(factory.get(path, HTTP_STRIPE_SIGNATURE='example')).status_code, 401)
+        self.assertEqual(gate(factory.post('/api/auth/login/', HTTP_STRIPE_SIGNATURE='example')).status_code, 401)
+        self.assertEqual(gate(factory.post(path, HTTP_STRIPE_SIGNATURE='example')).status_code, 200)
+        self.assertEqual(gate(factory.get('/api/health/')).status_code, 200)
+        with override_settings(STRIPE_WEBHOOK_SECRET=''):
+            self.assertEqual(gate(factory.post(path, HTTP_STRIPE_SIGNATURE='example')).status_code, 401)
+
+    @patch('apps.subscriptions.stripe_client.stripe.checkout.Session.create')
+    @patch('apps.subscriptions.stripe_client.time.time', return_value=18000)
+    def test_repeated_checkout_uses_same_provider_idempotency_key(self, clock, create):
+        from apps.subscriptions.stripe_client import create_checkout_session
+        args = ('price_test', self.user, 'https://example.test/success', 'https://example.test/pricing')
+        create_checkout_session(*args)
+        create_checkout_session(*args)
+        self.assertEqual(create.call_args_list[0].kwargs['idempotency_key'],
+                         create.call_args_list[1].kwargs['idempotency_key'])
