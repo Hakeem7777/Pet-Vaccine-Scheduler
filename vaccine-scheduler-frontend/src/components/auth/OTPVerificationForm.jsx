@@ -3,13 +3,13 @@ import { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 
-function OTPVerificationForm({ email, onSuccess, embedded = false, checkout = false }) {
+function OTPVerificationForm({ email, onSuccess, embedded = false, checkout = false, initialResult = null }) {
   const { verifyOTP, resendOTP } = useAuth();
   const [otp, setOtp] = useState('');
-  const [error, setError] = useState('');
+  const [error, setError] = useState(initialResult?.error || '');
   const [isLoading, setIsLoading] = useState(false);
-  const [resendMessage, setResendMessage] = useState('');
-  const [resendCooldown, setResendCooldown] = useState(0);
+  const [resendMessage, setResendMessage] = useState(initialResult?.message || '');
+  const [resendCooldown, setResendCooldown] = useState(initialResult?.cooldown || 0);
   const [sendingEmail, setSendingEmail] = useState(false);
   const sendingRef = useRef(false);
 
@@ -80,7 +80,7 @@ function OTPVerificationForm({ email, onSuccess, embedded = false, checkout = fa
         </div>
       )}
 
-      {embedded && <button type="button" className="btn btn-primary" onClick={handleResend} disabled={sendingEmail || resendCooldown > 0} aria-busy={sendingEmail}>{sendingEmail ? 'Sending verification email…' : resendCooldown > 0 ? `Send again in ${resendCooldown}s` : 'Send Verification Email'}</button>}
+      {embedded && <button type="button" className="btn btn-primary" onClick={handleResend} disabled={sendingEmail || resendCooldown > 0} aria-busy={sendingEmail}>{sendingEmail ? 'Sending verification email…' : resendCooldown > 0 ? `Send again in ${resendCooldown}s` : 'Resend Verification Email'}</button>}
 
       <div className="form-group">
         <label htmlFor="otp">Verification Code</label>
