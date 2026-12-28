@@ -580,8 +580,14 @@ class CreateStripeCheckoutView(APIView):
         serializer = CreateStripeCheckoutSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        success_url = serializer.validated_data['success_url']
-        cancel_url = serializer.validated_data['cancel_url']
+        # Never accept arbitrary payment return destinations from the browser.
+        origin = getattr(settings, 'FRONTEND_URL', '').rstrip('/')
+        if not origin.startswith('https://') and not getattr(settings, 'DEBUG', False):
+            return Response({'error': 'Checkout return URL is not configured.'}, status=503)
+        if not origin:
+            return Response({'error': 'Checkout return URL is not configured.'}, status=503)
+        success_url = origin + '/subscription-confirmation?session_id={CHECKOUT_SESSION_ID}'
+        cancel_url = origin + '/pricing'
         price_id = getattr(settings, 'STRIPE_PRO_MONTHLY_PRICE_ID', '')
 
         if not price_id:
