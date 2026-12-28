@@ -1,5 +1,5 @@
 import { trackEvent } from '../../utils/analytics';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 
@@ -10,6 +10,8 @@ function OTPVerificationForm({ email, onSuccess, embedded = false, checkout = fa
   const [isLoading, setIsLoading] = useState(false);
   const [resendMessage, setResendMessage] = useState('');
   const [resendCooldown, setResendCooldown] = useState(0);
+  const [sendingEmail, setSendingEmail] = useState(false);
+  const sendingRef = useRef(false);
 
   useEffect(() => {
     if (resendCooldown > 0) {
@@ -35,7 +37,9 @@ function OTPVerificationForm({ email, onSuccess, embedded = false, checkout = fa
   }
 
   async function handleResend() {
-    if (resendCooldown > 0) return;
+    if (resendCooldown > 0 || sendingRef.current) return;
+    sendingRef.current = true;
+    setSendingEmail(true);
     setError('');
     setResendMessage('');
 
@@ -45,7 +49,11 @@ function OTPVerificationForm({ email, onSuccess, embedded = false, checkout = fa
       setResendCooldown(60);
       setOtp('');
     } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to resend code.');
+      setError(err.response?.data?.detail || 'Failed to send verification email.');
+      if (err.response?.status === 429) setResendCooldown(60);
+    } finally {
+      sendingRef.current = false;
+      setSendingEmail(false);
     }
   }
 
@@ -72,6 +80,8 @@ function OTPVerificationForm({ email, onSuccess, embedded = false, checkout = fa
         </div>
       )}
 
+      {embedded && <button type="button" className="btn btn-primary" onClick={handleResend} disabled={sendingEmail || resendCooldown > 0} aria-busy={sendingEmail}>{sendingEmail ? 'Sending verification email…' : resendCooldown > 0 ? `Send again in ${resendCooldown}s` : 'Send Verification Email'}</button>}
+
       <div className="form-group">
         <label htmlFor="otp">Verification Code</label>
         <input
@@ -96,12 +106,12 @@ function OTPVerificationForm({ email, onSuccess, embedded = false, checkout = fa
         {isLoading ? 'Verifying...' : checkout ? 'Verify & Continue' : 'Verify'}
       </button>
 
-      <p className="auth-link">
+      {!embedded && <p className="auth-link">
         Didn't receive the email?{' '}
         <button
           type="button"
           onClick={handleResend}
-          disabled={resendCooldown > 0}
+          disabled={sendingEmail || resendCooldown > 0}
           style={{
             background: 'none',
             border: 'none',
@@ -112,9 +122,9 @@ function OTPVerificationForm({ email, onSuccess, embedded = false, checkout = fa
             font: 'inherit',
           }}
         >
-          {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend email'}
+          {sendingEmail ? 'Sending…' : resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend email'}
         </button>
-      </p>
+      </p>}
 
       {!embedded && <p className="auth-link">
         <Link to="/signup">Back to registration</Link>
