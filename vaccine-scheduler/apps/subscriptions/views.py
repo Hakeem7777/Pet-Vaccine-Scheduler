@@ -2,7 +2,7 @@ import logging
 import json
 import os
 
-from datetime import timedelta
+from datetime import timedelta, timezone as datetime_timezone
 
 from dateutil import parser as date_parser
 from django.conf import settings
@@ -30,6 +30,7 @@ from . import stripe_client
 logger = logging.getLogger(__name__)
 
 
+@transaction.atomic
 def _activate_subscription_from_checkout(session):
     """
     Create or update a Subscription from a completed Stripe checkout session.
@@ -43,16 +44,24 @@ def _activate_subscription_from_checkout(session):
     stripe_sub_id = session.get('subscription')
     stripe_customer_id = session.get('customer')
 
-    if not user_id or not stripe_sub_id:
+    if (session.get('mode') != 'subscription' or session.get('status') != 'complete'
+            or session.get('payment_status') != 'paid' or not user_id or not stripe_sub_id):
         return None, False
 
     User = get_user_model()
     try:
-        user = User.objects.get(pk=user_id)
+        user = User.objects.select_for_update().get(pk=user_id, email_verified=True, is_active=True)
     except User.DoesNotExist:
         logger.warning("Stripe checkout: user %s not found", user_id)
         return None, False
 
+    existing = Subscription.objects.filter(user=user).first()
+    # A repeated checkout callback must never reactivate a cancelled subscription
+    # or reset its refund window.
+    if existing and existing.stripe_subscription_id == stripe_sub_id:
+        return existing, False
+    if existing and existing.is_active:
+        return None, False
     sub, created = Subscription.objects.update_or_create(
         user=user,
         defaults={
@@ -65,6 +74,7 @@ def _activate_subscription_from_checkout(session):
             'paypal_subscription_id': None,
             'paypal_order_id': None,
             'current_period_start': timezone.now(),
+            'current_period_end': None,
             'cancelled_at': None,
             'refunded_at': None,
             'refund_amount': None,
@@ -640,6 +650,9 @@ class VerifyStripeCheckoutView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        if session_data.get('payment_status') != 'paid':
+            return Response({'error': 'Payment has not completed.'}, status=status.HTTP_400_BAD_REQUEST)
+
         # Security: verify the session belongs to this user
         session_user_id = session_data.get('metadata', {}).get('user_id')
         if str(request.user.pk) != str(session_user_id):
@@ -707,7 +720,11 @@ class StripeWebhookView(APIView):
             self._handle_invoice_paid(obj)
 
     def _handle_checkout_completed(self, session):
-        _activate_subscription_from_checkout(session)
+        if session.get('payment_status') == 'paid':
+            sub, _ = _activate_subscription_from_checkout(session)
+            if sub is None:
+                logger.warning('Paid checkout could not be matched to an eligible account')
+                raise ValueError('Paid checkout requires reconciliation')
 
     def _handle_subscription_updated(self, subscription):
         stripe_sub_id = subscription.get('id')
@@ -733,10 +750,13 @@ class StripeWebhookView(APIView):
         sub.status = new_status
 
         current_period_end = subscription.get('current_period_end')
+        if not current_period_end:
+            periods = [item.get('current_period_end') for item in subscription.get('items', {}).get('data', []) if item.get('current_period_end')]
+            current_period_end = min(periods) if periods else None
         if current_period_end:
             from datetime import datetime
             sub.current_period_end = datetime.fromtimestamp(
-                current_period_end, tz=timezone.utc
+                current_period_end, tz=datetime_timezone.utc
             )
 
         sub.save(update_fields=['status', 'current_period_end', 'updated_at'])
@@ -753,15 +773,14 @@ class StripeWebhookView(APIView):
 
         sub.status = 'cancelled'
         sub.cancelled_at = timezone.now()
-        sub.stripe_subscription_id = None
-        sub.save(update_fields=['status', 'cancelled_at', 'stripe_subscription_id', 'updated_at'])
+        sub.save(update_fields=['status', 'cancelled_at', 'updated_at'])
 
         # Sync plan change to Brevo (non-blocking)
         from apps.brevo.services import sync_plan_change
         sync_plan_change(sub.user, "Free")
 
     def _handle_invoice_paid(self, invoice):
-        stripe_sub_id = invoice.get('subscription')
+        stripe_sub_id = invoice.get('subscription') or ((invoice.get('parent') or {}).get('subscription_details') or {}).get('subscription')
         if not stripe_sub_id:
             return
 
@@ -770,12 +789,15 @@ class StripeWebhookView(APIView):
         except Subscription.DoesNotExist:
             return
 
-        period_end = invoice.get('lines', {}).get('data', [{}])[0].get('period', {}).get('end')
+        periods = [line.get('period', {}).get('end') for line in invoice.get('lines', {}).get('data', []) if line.get('period', {}).get('end')]
+        period_end = max(periods) if periods else None
         if period_end:
             from datetime import datetime
             sub.current_period_end = datetime.fromtimestamp(
-                period_end, tz=timezone.utc
+                period_end, tz=datetime_timezone.utc
             )
+            if sub.status in ('cancelled', 'expired'):
+                return
             sub.status = 'active'
             sub.save(update_fields=['status', 'current_period_end', 'updated_at'])
 
