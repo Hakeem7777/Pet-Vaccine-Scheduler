@@ -13,6 +13,7 @@ def create_checkout_session(price_id, user, success_url, cancel_url):
     """Create a Stripe Checkout Session for a subscription."""
     session = stripe.checkout.Session.create(
         mode='subscription',
+        payment_method_types=['card'],
         customer_email=user.email,
         line_items=[{'price': price_id, 'quantity': 1}],
         success_url=success_url,
@@ -51,9 +52,9 @@ def refund_subscription(stripe_subscription_id):
         raise ValueError("No payments found on invoice")
     payment = invoice_payments.data[0].payment
     if payment.type == 'payment_intent':
-        refund = _client.refunds.create(params={'payment_intent': payment.payment_intent})
+        refund = _client.refunds.create(params={'payment_intent': payment.payment_intent}, options={'idempotency_key': f'pvc-refund-{payment.payment_intent}'})
     elif payment.type == 'charge':
-        refund = _client.refunds.create(params={'charge': payment.charge})
+        refund = _client.refunds.create(params={'charge': payment.charge}, options={'idempotency_key': f'pvc-refund-{payment.charge}'})
     else:
         raise ValueError(f"Unknown payment type: {payment.type}")
     return refund
