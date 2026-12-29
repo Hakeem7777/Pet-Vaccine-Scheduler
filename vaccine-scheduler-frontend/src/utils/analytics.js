@@ -87,6 +87,10 @@ export function trackEvent(eventName, params = {}) {
     return false;
   }
 
+  const productionHosts = ['petvaxcalendar.com', 'www.petvaxcalendar.com', 'app.petvaxcalendar.com'];
+  if (!productionHosts.includes(window.location.hostname) &&
+      !(window.location.hostname === 'petvaxcalendar-staging.onrender.com' && window.pvcAnalyticsEnabled === true)) return false;
+
   const payload = compactParams({
     ...getMarketingAttribution(),
     ...params,
