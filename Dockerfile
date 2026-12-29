@@ -18,6 +18,8 @@ RUN npm ci --only=production=false
 COPY vaccine-scheduler-frontend/ ./
 
 # Build the frontend with production API URL (relative path for same-origin)
+ARG VITE_STAGING_GA4_ID
+ENV VITE_STAGING_GA4_ID=${VITE_STAGING_GA4_ID}
 ARG VITE_PAYPAL_CLIENT_ID
 ARG VITE_CLOUDFLARE_ACCOUNT_ID
 ARG VITE_CLOUDFLARE_B2C_VIDEO_ID
