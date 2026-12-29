@@ -53,7 +53,7 @@ class Subscription(models.Model):
 
     @property
     def is_active(self):
-        if self.payment_provider == 'stripe' and self.status != 'active':
+        if self.payment_provider in ('stripe', 'paypal') and self.status != 'active':
             return False
         if self.status not in ('active', 'pending'):
             return False
