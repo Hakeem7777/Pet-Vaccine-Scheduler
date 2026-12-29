@@ -34,6 +34,14 @@ class StagingAccessMiddleware:
                 and settings.STRIPE_WEBHOOK_SECRET
                 and request.headers.get('Stripe-Signature')):
             return self.get_response(request)
+        if (request.path == '/api/subscriptions/webhook/'
+                and request.method == 'POST'
+                and settings.PAYPAL_MODE == 'sandbox'
+                and settings.PAYPAL_WEBHOOK_ID
+                and all(request.headers.get(header) for header in (
+                    'Paypal-Auth-Algo', 'Paypal-Cert-Url', 'Paypal-Transmission-Id',
+                    'Paypal-Transmission-Sig', 'Paypal-Transmission-Time'))):
+            return self.get_response(request)
         try:
             scheme, encoded = request.headers.get('Authorization', '').split(' ', 1)
             if scheme.lower() != 'basic':
