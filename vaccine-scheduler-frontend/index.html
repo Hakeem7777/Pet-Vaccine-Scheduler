@@ -1,24 +1,27 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <!-- Google tag (gtag.js) -->
-    <script
-      async
-      src="https://www.googletagmanager.com/gtag/js?id=G-QRPJVWGW1T"
-    ></script>
-
+    <!-- Keep sandbox activity out of the production GA4 property. -->
     <script>
-      window.dataLayer = window.dataLayer || [];
-
-      function gtag() {
-        dataLayer.push(arguments);
-      }
-
-      window.gtag = gtag;
-
-      gtag('js', new Date());
-
-      gtag('config', 'G-QRPJVWGW1T');
+      (function () {
+        const productionId = 'G-QRPJVWGW1T';
+        const productionHosts = ['petvaxcalendar.com', 'www.petvaxcalendar.com', 'app.petvaxcalendar.com'];
+        const isProduction = productionHosts.includes(window.location.hostname);
+        const testId = '%VITE_STAGING_GA4_ID%';
+        const id = isProduction ? productionId :
+          (window.location.hostname === 'petvaxcalendar-staging.onrender.com' &&
+           /^G-[A-Z0-9]+$/.test(testId) && testId !== productionId ? testId : null);
+        if (!id) return;
+        window.pvcAnalyticsEnabled = true;
+        window.dataLayer = window.dataLayer || [];
+        window.gtag = function () { window.dataLayer.push(arguments); };
+        window.gtag('js', new Date());
+        window.gtag('config', id, isProduction ? {} : { debug_mode: true });
+        const script = document.createElement('script');
+        script.async = true;
+        script.src = 'https://www.googletagmanager.com/gtag/js?id=' + id;
+        document.head.appendChild(script);
+      })();
     </script>
 
     <meta charset="UTF-8" />
