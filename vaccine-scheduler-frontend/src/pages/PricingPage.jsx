@@ -206,7 +206,7 @@ function PricingPage() {
       });
     } catch {
       setError(
-        'Failed to activate your subscription. Please contact support.'
+        'We could not confirm your PayPal payment. If you completed payment, do not pay again. Contact support@petvaxcalendar.com.'
       );
     } finally {
       setProcessingPlan(null);
@@ -684,6 +684,7 @@ function PricingPage() {
                               plan_id:
                                 plans?.pro?.paypal_plan_id ||
                                 '',
+                              custom_id: String(user.id),
                             });
 
                           const checkoutParams = {
