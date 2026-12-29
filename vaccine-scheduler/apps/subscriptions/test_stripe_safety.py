@@ -3,6 +3,7 @@ import time
 import hmac
 import hashlib
 from unittest.mock import patch
+from types import SimpleNamespace
 from django.test import TestCase, override_settings
 from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient
@@ -80,12 +81,100 @@ class StripeSafetyTests(TestCase):
         with override_settings(STRIPE_WEBHOOK_SECRET=''):
             self.assertEqual(gate(factory.post(path, HTTP_STRIPE_SIGNATURE='example')).status_code, 401)
 
+    @patch('apps.subscriptions.stripe_client.retrieve_checkout_session')
     @patch('apps.subscriptions.stripe_client.stripe.checkout.Session.create')
     @patch('apps.subscriptions.stripe_client.time.time', return_value=18000)
-    def test_repeated_checkout_uses_same_provider_idempotency_key(self, clock, create):
+    def test_repeated_checkout_uses_same_provider_idempotency_key(self, clock, create, retrieve):
+        create.return_value.id = 'cs_test_open'
+        retrieve.return_value = self.checkout_session('cs_test_open', 'open', 'unpaid')
         from apps.subscriptions.stripe_client import create_checkout_session
         args = ('price_test', self.user, 'https://example.test/success', 'https://example.test/pricing')
         create_checkout_session(*args)
         create_checkout_session(*args)
         self.assertEqual(create.call_args_list[0].kwargs['idempotency_key'],
                          create.call_args_list[1].kwargs['idempotency_key'])
+
+    def checkout_session(self, session_id, status, payment_status, subscription=None):
+        return SimpleNamespace(id=session_id, status=status, payment_status=payment_status,
+                               subscription=subscription, url='https://checkout.stripe.com/test',
+                               metadata={'user_id': str(self.user.pk)})
+
+    @patch('apps.subscriptions.stripe_client.retrieve_checkout_session')
+    @patch('apps.subscriptions.stripe_client.stripe.checkout.Session.create')
+    @patch('apps.subscriptions.stripe_client.time.time', return_value=18000)
+    def test_expired_cached_session_is_replaced_with_deterministic_key(self, clock, create, retrieve):
+        from apps.subscriptions.stripe_client import create_checkout_session
+        expired = self.checkout_session('cs_test_expired', 'expired', 'unpaid')
+        fresh = self.checkout_session('cs_test_fresh', 'open', 'unpaid')
+        create.side_effect = [expired, fresh, expired, fresh]
+        retrieve.side_effect = [expired, fresh, expired, fresh]
+        args = ('price_test', self.user, 'https://example.test/success', 'https://example.test/pricing')
+        self.assertEqual(create_checkout_session(*args).id, fresh.id)
+        self.assertEqual(create_checkout_session(*args).id, fresh.id)
+        keys = [c.kwargs['idempotency_key'] for c in create.call_args_list]
+        self.assertNotEqual(keys[0], keys[1])
+        self.assertEqual(keys[:2], keys[2:])
+
+    @patch('apps.subscriptions.stripe_client.retrieve_checkout_session')
+    @patch('apps.subscriptions.stripe_client.stripe.checkout.Session.create')
+    def test_paid_cached_session_requires_recovery_not_new_charge(self, create, retrieve):
+        from apps.subscriptions.stripe_client import create_checkout_session
+        paid = self.checkout_session('cs_test_paid', 'complete', 'paid', 'sub_test_1')
+        create.return_value = paid
+        retrieve.return_value = paid
+        result = create_checkout_session('price_test', self.user, 'https://example.test/success', 'https://example.test/pricing')
+        self.assertEqual(result.id, paid.id)
+        create.assert_called_once()
+
+    @patch('apps.subscriptions.stripe_client.stripe.Subscription.retrieve')
+    @patch('apps.subscriptions.stripe_client.retrieve_checkout_session')
+    @patch('apps.subscriptions.stripe_client.stripe.checkout.Session.create')
+    def test_cancelled_subscription_can_start_new_checkout_only_if_provider_confirms(self, create, retrieve, retrieve_sub):
+        from apps.subscriptions.stripe_client import create_checkout_session
+        paid = self.checkout_session('cs_test_paid', 'complete', 'paid', 'sub_test_1')
+        fresh = self.checkout_session('cs_test_fresh', 'open', 'unpaid')
+        args = ('price_test', self.user, 'https://example.test/success', 'https://example.test/pricing')
+        create.return_value = paid
+        retrieve.return_value = paid
+        retrieve_sub.return_value.status = 'active'
+        self.assertEqual(create_checkout_session(*args, cancelled_subscription_id='sub_test_1').id, paid.id)
+        create.assert_called_once()
+        create.reset_mock()
+        create.side_effect = [paid, fresh]
+        retrieve.side_effect = [paid, fresh]
+        retrieve_sub.return_value.status = 'canceled'
+        self.assertEqual(create_checkout_session(*args, cancelled_subscription_id='sub_test_1').id, fresh.id)
+        self.assertEqual(create.call_count, 2)
+
+    @override_settings(FRONTEND_URL='https://example.test', STRIPE_PRO_MONTHLY_PRICE_ID='price_test')
+    @patch('apps.subscriptions.views.stripe_client.create_checkout_session')
+    def test_completed_session_returns_recovery_instead_of_closed_checkout_url(self, create):
+        create.return_value = self.checkout_session('cs_test_paid', 'complete', 'paid', 'sub_test_1')
+        self.client.force_authenticate(user=self.user)
+        response = self.client.post('/api/subscriptions/stripe/create-checkout/',
+            {'success_url': 'https://example.test/success', 'cancel_url': 'https://example.test/pricing'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data, {'recovery_session_id': 'cs_test_paid'})
+
+    @override_settings(FRONTEND_URL='https://example.test', STRIPE_PRO_MONTHLY_PRICE_ID='price_test')
+    @patch('apps.subscriptions.views.stripe_client.create_checkout_session')
+    def test_unpaid_completed_session_blocks_another_payment(self, create):
+        create.return_value = self.checkout_session('cs_test_pending', 'complete', 'unpaid')
+        self.client.force_authenticate(user=self.user)
+        response = self.client.post('/api/subscriptions/stripe/create-checkout/',
+            {'success_url': 'https://example.test/success', 'cancel_url': 'https://example.test/pricing'})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data['code'], 'payment_pending')
+        self.assertNotIn('checkout_url', response.data)
+
+    @patch('apps.subscriptions.stripe_client.retrieve_checkout_session')
+    @patch('apps.subscriptions.stripe_client.stripe.checkout.Session.create')
+    def test_mismatched_checkout_owner_is_rejected(self, create, retrieve):
+        from apps.subscriptions.stripe_client import create_checkout_session
+        session = self.checkout_session('cs_test_other', 'open', 'unpaid')
+        session.metadata['user_id'] = 'another-user'
+        create.return_value = session
+        retrieve.return_value = session
+        with self.assertRaises(ValueError):
+            create_checkout_session('price_test', self.user, 'https://example.test/success', 'https://example.test/pricing')
+        create.assert_called_once()

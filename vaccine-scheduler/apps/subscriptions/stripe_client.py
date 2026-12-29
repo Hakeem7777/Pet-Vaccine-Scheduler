@@ -11,26 +11,48 @@ stripe.api_key = settings.STRIPE_SECRET_KEY
 _client = stripe.StripeClient(settings.STRIPE_SECRET_KEY)
 
 
-def create_checkout_session(price_id, user, success_url, cancel_url):
-    """Create a Stripe Checkout Session for a subscription."""
-    # Coalesce repeated requests across tabs/workers within the same short window.
-    # Durable checkout-attempt tracking remains necessary for cross-window retries.
+def create_checkout_session(price_id, user, success_url, cancel_url, cancelled_subscription_id=None):
+    """Return an open session, or a completed session for safe payment recovery."""
+    # Preserve deterministic retries within each window, including replacement
+    # attempts. Never return a stale checkout URL from an idempotent response.
     identity = f'{user.pk}:{price_id}:{success_url}:{cancel_url}:{int(time.time()) // 1800}'
     request_key = 'pvc-checkout-' + hashlib.sha256(identity.encode()).hexdigest()
-    session = stripe.checkout.Session.create(
-        idempotency_key=request_key,
-        mode='subscription',
-        payment_method_types=['card'],
-        customer_email=user.email,
-        line_items=[{'price': price_id, 'quantity': 1}],
-        success_url=success_url,
-        cancel_url=cancel_url,
-        metadata={
-            'user_id': str(user.pk),
-        },
-    )
-    return session
-
+    for _ in range(4):
+        created = stripe.checkout.Session.create(
+            idempotency_key=request_key,
+            mode='subscription',
+            payment_method_types=['card'],
+            customer_email=user.email,
+            line_items=[{'price': price_id, 'quantity': 1}],
+            success_url=success_url,
+            cancel_url=cancel_url,
+            metadata={'user_id': str(user.pk)},
+        )
+        # Stripe's idempotency cache can return the original creation response
+        # even after a session is completed or expired.
+        session = retrieve_checkout_session(created.id)
+        if str(session.metadata.get('user_id')) != str(user.pk):
+            raise ValueError('Checkout session ownership mismatch')
+        if session.status == 'open' and session.payment_status == 'unpaid' and session.url:
+            return session
+        if session.status == 'expired' and session.payment_status == 'unpaid':
+            pass  # Safe to replace: Stripe will no longer accept payment.
+        elif session.status == 'complete':
+            # A paid session may still be awaiting local activation. Do not
+            # create another charge unless this exact subscription was cancelled
+            # locally AND Stripe independently confirms it is cancelled.
+            if not (session.payment_status == 'paid'
+                    and cancelled_subscription_id
+                    and session.subscription == cancelled_subscription_id
+                    and stripe.Subscription.retrieve(cancelled_subscription_id).status == 'canceled'):
+                return session
+        else:
+            raise ValueError('Checkout session has an unexpected status')
+        # All competing retries of this same closed session converge on one key.
+        request_key = 'pvc-checkout-' + hashlib.sha256(
+            f'{request_key}:{session.id}'.encode()
+        ).hexdigest()
+    raise ValueError('Too many closed checkout sessions')
 
 def retrieve_checkout_session(session_id):
     """Retrieve a Stripe Checkout Session by ID."""

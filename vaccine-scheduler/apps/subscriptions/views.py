@@ -618,12 +618,17 @@ class CreateStripeCheckoutView(APIView):
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
+        cancelled_subscription_id = Subscription.objects.filter(
+            user=request.user, status='cancelled', payment_provider='stripe'
+        ).values_list('stripe_subscription_id', flat=True).first()
+
         try:
             session = stripe_client.create_checkout_session(
                 price_id=price_id,
                 user=request.user,
                 success_url=success_url,
                 cancel_url=cancel_url,
+                cancelled_subscription_id=cancelled_subscription_id,
             )
         except Exception:
             logger.exception("Failed to create Stripe checkout session for user %s", request.user.email)
@@ -631,6 +636,13 @@ class CreateStripeCheckoutView(APIView):
                 {'error': 'Could not create checkout session.'},
                 status=status.HTTP_502_BAD_GATEWAY,
             )
+
+        if session.status == 'complete':
+            if session.payment_status == 'paid':
+                # The confirmation page verifies ownership and payment again
+                # before activating Pro or recording a purchase event.
+                return Response({'recovery_session_id': session.id})
+            return Response({'code': 'payment_pending', 'error': 'Your existing payment is still being confirmed.'}, status=status.HTTP_409_CONFLICT)
 
         return Response({
             'session_id': session.id,
