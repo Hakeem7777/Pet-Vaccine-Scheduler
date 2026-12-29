@@ -181,6 +181,16 @@ class SubscriptionStatusView(APIView):
             return Response(None)
 
 
+def _paypal_has_confirmed_payment(data):
+    from decimal import Decimal, InvalidOperation
+    payment = (data.get('billing_info') or {}).get('last_payment') or {}
+    amount = payment.get('amount') or {}
+    try:
+        return bool(payment.get('time')) and amount.get('currency_code') == 'USD' and Decimal(str(amount.get('value'))) == Decimal('19.99')
+    except (InvalidOperation, ValueError, TypeError):
+        return False
+
+
 class CreateSubscriptionView(APIView):
     """
     Activate Pro Care subscription after PayPal approval.
@@ -190,11 +200,24 @@ class CreateSubscriptionView(APIView):
     """
     permission_classes = [IsAuthenticated, HasVerifiedEmail]
 
+    @transaction.atomic
     def post(self, request):
         serializer = CreateSubscriptionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
         paypal_sub_id = serializer.validated_data['subscription_id']
+
+        if not paypal_sub_id.startswith('I-') or not paypal_sub_id[2:].isalnum():
+            return Response({'error': 'Invalid subscription identifier.'}, status=400)
+        User = get_user_model()
+        User.objects.select_for_update().get(pk=request.user.pk)
+        existing = Subscription.objects.filter(user=request.user).first()
+        if existing and existing.paypal_subscription_id == paypal_sub_id and existing.is_active:
+            return Response(SubscriptionSerializer(existing).data)
+        if existing and (existing.is_active or existing.paypal_subscription_id == paypal_sub_id):
+            return Response({'error': 'Subscription already exists or is no longer eligible.'}, status=409)
+        if Subscription.objects.filter(paypal_subscription_id=paypal_sub_id).exists():
+            return Response({'error': 'Subscription is not eligible for this account.'}, status=403)
 
         # Verify with PayPal
         try:
@@ -206,15 +229,14 @@ class CreateSubscriptionView(APIView):
                 status=status.HTTP_502_BAD_GATEWAY,
             )
 
-        pp_status = pp_data.get('status', '').upper()
-        if pp_status not in ('ACTIVE', 'APPROVED', 'PENDING'):
-            return Response(
-                {'error': f'Subscription is not active (status: {pp_status}).'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        # Credit card payments may start as PENDING until verified
-        sub_status = 'active' if pp_status in ('ACTIVE', 'APPROVED') else 'pending'
+        if (not settings.PAYPAL_PRO_MONTHLY_PLAN_ID
+                or pp_data.get('plan_id') != settings.PAYPAL_PRO_MONTHLY_PLAN_ID
+                or pp_data.get('custom_id') != str(request.user.pk)
+                or (pp_data.get('subscriber', {}).get('email_address') or '').strip().lower() != request.user.email.strip().lower()):
+            return Response({'error': 'Subscription does not match your account or plan.'}, status=403)
+        if pp_data.get('status') != 'ACTIVE' or not _paypal_has_confirmed_payment(pp_data):
+            return Response({'error': 'Payment is not yet confirmed. Do not pay again; contact support if payment was completed.'}, status=409)
+        sub_status = 'active'
 
         # Parse billing dates
         start_time = pp_data.get('start_time')
@@ -529,7 +551,7 @@ class CancelSubscriptionView(APIView):
         # Downgrade to free
         sub.status = 'cancelled'
         sub.cancelled_at = timezone.now()
-        sub.paypal_subscription_id = None
+        # Retain provider IDs to recognize delayed checkout callbacks.
         # Retain Stripe ID to recognize delayed checkout callbacks.
         update_fields = ['status', 'cancelled_at', 'paypal_subscription_id', 'updated_at']
         if refunded:
