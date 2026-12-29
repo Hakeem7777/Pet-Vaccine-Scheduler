@@ -850,6 +850,8 @@ class PayPalWebhookView(APIView):
         except (json.JSONDecodeError, ValueError):
             return Response(status=status.HTTP_400_BAD_REQUEST)
 
+        if not isinstance(body, dict) or not body.get('id') or not isinstance(body.get('resource'), dict):
+            return Response(status=400)
         event_type = body.get('event_type', '')
         event_id = body.get('id', '')
         resource = body.get('resource', {})
@@ -867,78 +869,55 @@ class PayPalWebhookView(APIView):
             logger.warning("Invalid PayPal webhook signature for event %s", event_id)
             return Response(status=status.HTTP_403_FORBIDDEN)
 
-        # Deduplicate
-        if PayPalWebhookEvent.objects.filter(event_id=event_id).exists():
-            return Response(status=status.HTTP_200_OK)
-
-        # Store event
-        PayPalWebhookEvent.objects.create(
-            event_id=event_id,
-            event_type=event_type,
-            resource_id=resource.get('id', ''),
-            payload=body,
-            processed=False,
-        )
-
-        # Process event
-        paypal_sub_id = resource.get('id', '')
+        # Persist completion atomically; failed processing must remain retryable.
+        paypal_sub_id = resource.get('billing_agreement_id', '') if event_type == 'PAYMENT.SALE.COMPLETED' else resource.get('id', '')
         try:
-            self._process_event(event_type, paypal_sub_id, resource)
-            PayPalWebhookEvent.objects.filter(event_id=event_id).update(processed=True)
+            with transaction.atomic():
+                stored, _ = PayPalWebhookEvent.objects.select_for_update().get_or_create(
+                    event_id=event_id, defaults={'event_type': event_type,
+                    'resource_id': paypal_sub_id, 'payload': body, 'processed': False})
+                if not stored.processed:
+                    self._process_event(event_type, paypal_sub_id, resource)
+                    stored.processed = True
+                    stored.save(update_fields=['processed'])
         except Exception:
-            logger.exception("Failed to process webhook event %s", event_id)
-
-        return Response(status=status.HTTP_200_OK)
+            logger.exception("Failed to process PayPal webhook event %s", event_id)
+            return Response(status=500)
+        return Response(status=200)
 
     def _process_event(self, event_type, paypal_sub_id, resource):
-        if not paypal_sub_id:
+        supported = {'BILLING.SUBSCRIPTION.ACTIVATED', 'BILLING.SUBSCRIPTION.CANCELLED',
+                     'BILLING.SUBSCRIPTION.SUSPENDED', 'BILLING.SUBSCRIPTION.EXPIRED',
+                     'BILLING.SUBSCRIPTION.PAYMENT.FAILED', 'PAYMENT.SALE.COMPLETED'}
+        if event_type not in supported or not paypal_sub_id.startswith('I-'):
             return
-
-        try:
-            sub = Subscription.objects.get(paypal_subscription_id=paypal_sub_id)
-        except Subscription.DoesNotExist:
-            logger.info("No subscription found for PayPal ID %s", paypal_sub_id)
+        sub = Subscription.objects.select_for_update().filter(
+            paypal_subscription_id=paypal_sub_id, payment_provider='paypal').first()
+        if not sub or sub.status in ('cancelled', 'expired'):
             return
-
-        if event_type == 'BILLING.SUBSCRIPTION.ACTIVATED':
-            sub.status = 'active'
-            billing_info = resource.get('billing_info', {})
-            next_billing = billing_info.get('next_billing_time')
-            if next_billing:
-                sub.current_period_end = date_parser.isoparse(next_billing)
-            sub.save(update_fields=['status', 'current_period_end', 'updated_at'])
-
-        elif event_type == 'BILLING.SUBSCRIPTION.CANCELLED':
-            # Only process if not already cancelled by CancelSubscriptionView
-            # (which handles its own status update and refund logic)
-            if sub.status != 'cancelled':
-                sub.status = 'cancelled'
+        # Read current provider state rather than blindly applying stale event snapshots.
+        current = paypal.get_subscription_details(paypal_sub_id)
+        provider_status = current.get('status')
+        status_map = {'CANCELLED': 'cancelled', 'EXPIRED': 'expired', 'SUSPENDED': 'suspended'}
+        if provider_status in status_map:
+            sub.status = status_map[provider_status]
+            if sub.status == 'cancelled':
                 sub.cancelled_at = timezone.now()
-                sub.save(update_fields=['status', 'cancelled_at', 'updated_at'])
-
-                # Sync plan change to Brevo (non-blocking)
-                from apps.brevo.services import sync_plan_change
-                sync_plan_change(sub.user, "Free")
-
-        elif event_type == 'BILLING.SUBSCRIPTION.SUSPENDED':
-            sub.status = 'suspended'
-            sub.save(update_fields=['status', 'updated_at'])
-
-        elif event_type == 'BILLING.SUBSCRIPTION.EXPIRED':
-            sub.status = 'expired'
-            sub.save(update_fields=['status', 'updated_at'])
-
-            # Sync plan change to Brevo (non-blocking)
-            from apps.brevo.services import sync_plan_change
-            sync_plan_change(sub.user, "Free")
-
-        elif event_type == 'PAYMENT.SALE.COMPLETED':
-            billing_info = resource.get('billing_info', {})
-            next_billing = billing_info.get('next_billing_time')
-            if next_billing:
+        elif provider_status == 'ACTIVE':
+            billing = current.get('billing_info') or {}
+            if billing.get('failed_payments_count', 0) or not _paypal_has_confirmed_payment(current):
+                sub.status = 'suspended'
+            elif current.get('plan_id') == settings.PAYPAL_PRO_MONTHLY_PLAN_ID:
+                next_billing = billing.get('next_billing_time')
+                if not next_billing:
+                    raise ValueError('Missing PayPal billing period')
                 sub.current_period_end = date_parser.isoparse(next_billing)
                 sub.status = 'active'
-                sub.save(update_fields=['status', 'current_period_end', 'updated_at'])
+            else:
+                sub.status = 'suspended'
+        else:
+            sub.status = 'pending'
+        sub.save(update_fields=['status', 'cancelled_at', 'current_period_end', 'updated_at'])
 
 
 class RecordPdfExportView(APIView):
