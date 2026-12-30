@@ -1,0 +1,89 @@
+name: Staging security audit
+
+on:
+  push:
+    branches: [phase-1-onboarding]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  frontend-dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: vaccine-scheduler-frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Audit all and runtime-only dependency trees
+        shell: bash
+        run: |
+          set +e
+          npm audit --json --audit-level=high > audit-all.json
+          all_status=$?
+          npm audit --omit=dev --json --audit-level=high > audit-runtime.json
+          runtime_status=$?
+          cat audit-all.json
+          cat audit-runtime.json
+          if [ "$all_status" -ne 0 ] || [ "$runtime_status" -ne 0 ]; then
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: npm-security-reports
+          path: vaccine-scheduler-frontend/audit-*.json
+          retention-days: 14
+
+  backend-dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: vaccine-scheduler
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Resolve dependencies as in the Docker runtime
+        run: |
+          python -m venv /tmp/pvc-audit-app
+          /tmp/pvc-audit-app/bin/python -m pip install -r requirements.txt
+          /tmp/pvc-audit-app/bin/python -m pip freeze > resolved-requirements.txt
+          python -m pip install pip-audit
+      - name: Audit resolved Python dependencies
+        shell: bash
+        run: |
+          set +e
+          python -m pip_audit --strict --no-deps --disable-pip -r resolved-requirements.txt --format json --output python-audit.json
+          audit_status=$?
+          if [ -f python-audit.json ]; then cat python-audit.json; fi
+          exit "$audit_status"
+      - name: Check deployment settings without live secrets
+        if: always()
+        env:
+          DJANGO_SETTINGS_MODULE: config.settings.production
+          DATABASE_URL: ''
+          SECRET_KEY: ci-audit-placeholder-not-live-secret-q2X8M4mN9vAPs7r6U2hT
+          ALLOWED_HOSTS: audit.invalid
+          FRONTEND_URL: https://audit.invalid
+          PAYPAL_MODE: sandbox
+          STRIPE_SECRET_KEY: ''
+          PAYPAL_CLIENT_SECRET: ''
+          R2_ACCESS_KEY_ID: ''
+          R2_ENDPOINT_URL: ''
+        run: /tmp/pvc-audit-app/bin/python manage.py check --deploy --fail-level WARNING
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: python-security-reports
+          path: |
+            vaccine-scheduler/python-audit.json
+            vaccine-scheduler/resolved-requirements.txt
+          retention-days: 14
