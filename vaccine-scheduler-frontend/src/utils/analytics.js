@@ -87,6 +87,8 @@ export function trackEvent(eventName, params = {}) {
     return false;
   }
 
+  if (/^\/reset-password\/?$/.test(window.location.pathname)) return false;
+
   const productionHosts = ['petvaxcalendar.com', 'www.petvaxcalendar.com', 'app.petvaxcalendar.com'];
   const isProduction = productionHosts.includes(window.location.hostname);
   const isStaging = window.location.hostname === 'petvaxcalendar-staging.onrender.com';

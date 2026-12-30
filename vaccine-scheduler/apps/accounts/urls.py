@@ -9,6 +9,7 @@ from .views import (
     VerifyEmailLinkView,
     ResendOTPView,
     LoginView,
+    CsrfCookieView,
     UserProfileView,
     PasswordChangeView,
     PasswordResetRequestView,
@@ -27,6 +28,7 @@ urlpatterns = [
     path('resend-otp/', ResendOTPView.as_view(), name='resend_otp'),
 
     # JWT Token endpoints
+    path('csrf/', CsrfCookieView.as_view(), name='csrf_cookie'),
     path('login/', LoginView.as_view(), name='login'),
     path('refresh/', CookieTokenRefreshView.as_view(), name='token_refresh'),
     path('logout/', LogoutView.as_view(), name='logout'),

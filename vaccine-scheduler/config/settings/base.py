@@ -116,6 +116,10 @@ AUTHENTICATION_BACKENDS = [
     'apps.accounts.backends.EmailBackend',
 ]
 
+# Match the one-hour expiration stated in password-reset emails.
+PASSWORD_RESET_TIMEOUT = 3600
+FRONTEND_URL = os.getenv('FRONTEND_URL', 'http://localhost:5173')
+
 # Password validation
 AUTH_PASSWORD_VALIDATORS = [
     {

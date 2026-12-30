@@ -4,6 +4,13 @@
     <!-- Keep sandbox activity out of the production GA4 property. -->
     <script>
       (function () {
+        // Remove recovery credentials before analytics or third-party assets load.
+        if (/^\/reset-password\/?$/.test(window.location.pathname)) {
+          const params = new URLSearchParams(window.location.hash.slice(1) || window.location.search);
+          window.pvcPasswordReset = { uid: params.get('uid'), token: params.get('token') };
+          window.history.replaceState(null, '', '/reset-password');
+          return;
+        }
         const productionId = 'G-QRPJVWGW1T';
         const productionHosts = ['petvaxcalendar.com', 'www.petvaxcalendar.com', 'app.petvaxcalendar.com'];
         const isProduction = productionHosts.includes(window.location.hostname);

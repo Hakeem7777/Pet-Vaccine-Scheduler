@@ -8,11 +8,11 @@ const script = readFileSync(new URL('../index.html', import.meta.url), 'utf8').m
 const PROD = 'G-QRPJVWGW1T';
 const STAGING = 'G-STAGING123';
 const HOST = 'petvaxcalendar-staging.onrender.com';
-function boot(host, id) {
+function boot(host, id, location = {}) {
   const appended = [];
-  const w = { location: { hostname: host }, localStorage: { getItem: () => null } };
+  const w = { location: { hostname: host, ...location }, history: { replaceState: (_state, _title, path) => { w.location.pathname = path; w.location.search = ''; w.location.hash = ''; } }, localStorage: { getItem: () => null } };
   runInNewContext(script.replaceAll('%VITE_STAGING_GA4_ID%', id), {
-    window: w, document: { createElement: () => ({}), head: { appendChild: el => appended.push(el) } }
+    window: w, URLSearchParams, document: { createElement: () => ({}), head: { appendChild: el => appended.push(el) } }
   });
   return { w, appended };
 }
@@ -71,4 +71,20 @@ test('production rejects test purchases but still sends normal live analytics', 
   assert.equal(w.dataLayer.length, initial);
   assert.equal(withWindow(w, () => trackEvent('purchase', { transaction_id: 'cs_live_example' })), true);
   assert.equal(w.dataLayer.at(-1)[2].transaction_id, 'cs_live_example');
+});
+
+test('reset credentials are stripped before any analytics load, including legacy links', () => {
+  for (const location of [
+    { pathname: '/reset-password', search: '', hash: '#uid=example&token=secret' },
+    { pathname: '/reset-password/', search: '?uid=example&token=secret', hash: '' },
+  ]) {
+    const { w, appended } = boot('petvaxcalendar.com', STAGING, location);
+    assert.equal(appended.length, 0);
+    assert.equal(w.location.search, '');
+    assert.equal(w.location.hash, '');
+    assert.equal(w.pvcPasswordReset.uid, 'example');
+    assert.equal(w.pvcPasswordReset.token, 'secret');
+    w.gtag = () => assert.fail('reset analytics must not be sent');
+    assert.equal(withWindow(w, () => trackEvent('page_view')), false);
+  }
 });

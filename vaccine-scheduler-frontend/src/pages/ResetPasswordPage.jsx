@@ -1,13 +1,16 @@
 import { useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { confirmPasswordReset } from '../api/auth';
 import PageTransition from '../components/common/PageTransition';
 import Footer from '../components/layout/Footer';
 
+// Capture once in memory; React StrictMode may call state initializers twice.
+const initialReset = window.pvcPasswordReset;
+delete window.pvcPasswordReset;
+
 function ResetPasswordPage() {
-  const [searchParams] = useSearchParams();
-  const uid = searchParams.get('uid');
-  const token = searchParams.get('token');
+  const [credentials] = useState(() => initialReset || {});
+  const { uid, token } = credentials;
 
   const [formData, setFormData] = useState({
     new_password: '',

@@ -13,9 +13,13 @@ class EmailBackend(ModelBackend):
     """
 
     def authenticate(self, request, email=None, password=None, **kwargs):
+        if not isinstance(email, str) or not isinstance(password, str):
+            return None
         try:
-            user = User.objects.get(email=email)
-        except User.DoesNotExist:
+            user = User.objects.get(email__iexact=email.strip())
+        except (User.DoesNotExist, User.MultipleObjectsReturned):
+            # Match Django's dummy password hashing for unknown accounts.
+            User().set_password(password)
             return None
         if user.check_password(password) and self.user_can_authenticate(user):
             return user

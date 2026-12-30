@@ -12,6 +12,7 @@ import string
 from datetime import timedelta
 
 from django.conf import settings
+from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.middleware.csrf import get_token
 from django.contrib.auth import authenticate, get_user_model
@@ -387,6 +388,17 @@ class ResendOTPView(APIView):
                         status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
 
+class CsrfCookieView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    @method_decorator(ensure_csrf_cookie)
+    def get(self, request):
+        response = Response({'detail': 'CSRF cookie set.'})
+        response['Cache-Control'] = 'no-store'
+        return response
+
+
 @method_decorator(csrf_exempt, name='dispatch')
 class LoginView(APIView):
     """
@@ -398,12 +410,16 @@ class LoginView(APIView):
     permission_classes = [AllowAny]
     throttle_classes = [AuthRateThrottle]
 
+    authentication_classes = []
+
     @method_decorator(ensure_csrf_cookie)
     def post(self, request):
+        CookieJWTAuthentication._enforce_csrf(request)
         email = request.data.get('email')
         password = request.data.get('password')
 
-        if not email or not password:
+        if (not isinstance(email, str) or not isinstance(password, str)
+                or not email.strip() or not password or len(email) > 254 or len(password) > 4096):
             return Response(
                 {'detail': 'Email and password are required.'},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -417,6 +433,7 @@ class LoginView(APIView):
                 'user': UserSerializer(user).data,
             })
             _set_auth_cookies(response, refresh)
+            response['Cache-Control'] = 'no-store'
             return response
 
         log_audit(request, 'login_failed', details={'email': email})
@@ -509,6 +526,7 @@ class LogoutView(APIView):
             logger.warning(f"Logout failed - invalid token: {e}")
 
         _clear_auth_cookies(response)
+        response['Cache-Control'] = 'no-store'
         return response
 
 
@@ -569,6 +587,7 @@ class PasswordResetRequestView(APIView):
     POST /api/auth/password/reset/
     """
     permission_classes = [AllowAny]
+    authentication_classes = []
     throttle_classes = [AuthRateThrottle]
 
     def post(self, request):
@@ -576,34 +595,43 @@ class PasswordResetRequestView(APIView):
         serializer.is_valid(raise_exception=True)
         email = serializer.validated_data['email']
 
-        # Always return success to prevent email enumeration
-        generic_response = {
+        # Apply the same cooldown to every address, including nonexistent ones.
+        generic_response = Response({
             'message': 'If an account exists with that email, a reset link has been sent.',
-        }
+        })
+        generic_response['Cache-Control'] = 'no-store'
+        identity = salted_hmac('pvc-reset-email-cooldown', email.strip().lower(), algorithm='sha256').hexdigest()
+        if not cache.add('pvc:reset:' + identity, True, timeout=60):
+            return generic_response
 
         try:
             user = User.objects.get(email__iexact=email, is_active=True)
         except (User.DoesNotExist, User.MultipleObjectsReturned):
-            return Response(generic_response, status=status.HTTP_200_OK)
+            return generic_response
 
         # Generate reset token
         uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
         token = default_token_generator.make_token(user)
 
         # Build reset URL (frontend route)
-        frontend_url = settings.FRONTEND_URL if hasattr(settings, 'FRONTEND_URL') else request.build_absolute_uri('/')[:-1]
-        reset_url = f"{frontend_url}/reset-password?uid={uidb64}&token={token}"
+        frontend_url = settings.FRONTEND_URL.rstrip('/')
+        reset_url = frontend_url + '/reset-password#' + urlencode({'uid': uidb64, 'token': token})
 
         # Send email
-        if email_service:
-            email_service.send_password_reset_email(
-                to_email=user.email,
-                username=user.username,
-                reset_url=reset_url,
-            )
+        try:
+            if email_service:
+                result = email_service.send_password_reset_email(
+                    to_email=user.email, username=user.username, reset_url=reset_url,
+                )
+                if not result.get('success'):
+                    logger.warning('Password reset email delivery unsuccessful')
+            else:
+                logger.warning('Password reset email service unavailable')
+        except Exception:
+            logger.warning('Password reset email delivery raised an exception')
 
-        log_audit(request, 'password_reset_requested', details={'email': email})
-        return Response(generic_response, status=status.HTTP_200_OK)
+        log_audit(request, 'password_reset_requested', user=user)
+        return generic_response
 
 
 @method_decorator(csrf_exempt, name='dispatch')
@@ -614,6 +642,7 @@ class PasswordResetConfirmView(APIView):
     POST /api/auth/password/reset/confirm/
     """
     permission_classes = [AllowAny]
+    authentication_classes = []
     throttle_classes = [AuthRateThrottle]
 
     def post(self, request):
@@ -626,6 +655,8 @@ class PasswordResetConfirmView(APIView):
 
         try:
             uid = force_str(urlsafe_base64_decode(uidb64))
+            if not uid.isascii() or not uid.isdigit() or len(uid) > 19 or int(uid) > 9223372036854775807:
+                return Response({'detail': 'Reset link has expired or is invalid.'}, status=400)
             with transaction.atomic():
                 candidate = User.objects.get(pk=uid, is_active=True)
                 # Match OTP verification's lock order.
@@ -648,9 +679,10 @@ class PasswordResetConfirmView(APIView):
                         otp_expires_at=timezone.now(),
                     )
         except (TypeError, ValueError, OverflowError, User.DoesNotExist):
-            return Response({'detail': 'Invalid reset link.'}, status=400)
+            return Response({'detail': 'Reset link has expired or is invalid.'}, status=400)
 
         log_audit(request, 'password_reset_confirmed', user=user)
         response = Response({'message': 'Password has been reset successfully. You can now log in.'})
         _clear_auth_cookies(response)
+        response['Cache-Control'] = 'no-store'
         return response

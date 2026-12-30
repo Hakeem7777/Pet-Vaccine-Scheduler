@@ -195,8 +195,8 @@ class PasswordResetConfirmSerializer(serializers.Serializer):
     """
     Serializer for password reset confirmation (sets new password).
     """
-    uidb64 = serializers.CharField(required=True)
-    token = serializers.CharField(required=True)
+    uidb64 = serializers.CharField(required=True, max_length=64)
+    token = serializers.CharField(required=True, max_length=256)
     new_password = serializers.CharField(
         required=True,
         validators=[validate_password],

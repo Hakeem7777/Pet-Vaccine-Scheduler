@@ -209,3 +209,75 @@ class DeferredRegistrationTests(TestCase):
             token = self._link_token(user)
         self.assertEqual(self.client.post('/api/auth/verify-email-link/', {'token': token}, format='json').status_code, 400)
         self.assertFalse(User.objects.get(pk=user.pk).email_verified)
+
+
+@override_settings(FRONTEND_URL='https://staging.example.test')
+class AuthenticationSecurityTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.password = 'Test-only!Password893'
+        self.user = User.objects.create_user(email='security@example.test', username='Owner', password=self.password)
+
+    def test_login_requires_csrf_even_without_an_existing_session(self):
+        client = APIClient(enforce_csrf_checks=True)
+        payload = {'email': self.user.email.upper(), 'password': self.password}
+        self.assertEqual(client.post('/api/auth/login/', payload, format='json').status_code, 403)
+        bootstrap = client.get('/api/auth/csrf/')
+        self.assertEqual(bootstrap.status_code, 200)
+        self.assertEqual(bootstrap['Cache-Control'], 'no-store')
+        csrf = client.cookies['csrftoken'].value
+        response = client.post('/api/auth/login/', payload, format='json', HTTP_X_CSRFTOKEN=csrf)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response['Cache-Control'], 'no-store')
+        self.assertTrue(response.cookies['access_token']['httponly'])
+
+    def test_invalid_login_inputs_and_unknown_email(self):
+        client = APIClient()
+        url = '/api/auth/login/'
+        self.assertEqual(client.post(url, {'email': ['bad'], 'password': self.password}, format='json').status_code, 400)
+        wrong = client.post(url, {'email': self.user.email, 'password': 'wrong'}, format='json')
+        missing = client.post(url, {'email': 'missing@example.test', 'password': 'wrong'}, format='json')
+        self.assertEqual(wrong.status_code, 401)
+        self.assertEqual(wrong.data, missing.data)
+
+    def test_reset_fragment_cooldown_and_generic_provider_failure(self):
+        from urllib.parse import urlsplit, parse_qs
+        client = APIClient()
+        url = '/api/auth/password/reset/'
+        with patch('apps.accounts.views.email_service') as service:
+            service.send_password_reset_email.return_value = {'success': True}
+            existing = client.post(url, {'email': self.user.email}, format='json')
+            sent_url = service.send_password_reset_email.call_args.kwargs['reset_url']
+            self.assertEqual(urlsplit(sent_url).query, '')
+            self.assertEqual(urlsplit(sent_url).netloc, 'staging.example.test')
+            self.assertIn('token', parse_qs(urlsplit(sent_url).fragment))
+            repeat = client.post(url, {'email': self.user.email.upper()}, format='json')
+            self.assertEqual(service.send_password_reset_email.call_count, 1)
+            unknown = client.post(url, {'email': 'absent@example.test'}, format='json')
+            cache.clear()
+            service.send_password_reset_email.side_effect = RuntimeError('provider unavailable')
+            failure = client.post(url, {'email': self.user.email}, format='json')
+        for response in (existing, repeat, unknown, failure):
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data, existing.data)
+            self.assertEqual(response['Cache-Control'], 'no-store')
+
+    def test_expired_reset_rejected_and_stale_cookie_does_not_block_recovery(self):
+        from django.contrib.auth.tokens import default_token_generator
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+        from django.conf import settings
+        self.assertEqual(settings.PASSWORD_RESET_TIMEOUT, 3600)
+        client = APIClient()
+        client.cookies['access_token'] = 'expired-or-malformed'
+        with patch.object(default_token_generator, '_now', return_value=timezone.now().replace(tzinfo=None) - timedelta(seconds=3601)):
+            expired = default_token_generator.make_token(self.user)
+        payload = {'uidb64': urlsafe_base64_encode(force_bytes(self.user.pk)), 'token': expired,
+                   'new_password': 'New-test-only!Password294', 'new_password_confirm': 'New-test-only!Password294'}
+        url = '/api/auth/password/reset/confirm/'
+        self.assertEqual(client.post(url, payload, format='json').status_code, 400)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(self.password))
+        payload['token'] = default_token_generator.make_token(self.user)
+        self.assertEqual(client.post(url, payload, format='json').status_code, 200)
+        self.assertEqual(client.post(url, payload, format='json').status_code, 400)
