@@ -182,7 +182,7 @@ class DogCreateSerializer(serializers.ModelSerializer):
 
 
 class DogDocumentSerializer(serializers.ModelSerializer):
-    """Read serializer for dog documents. File URL is a presigned R2 URL."""
+    """Read serializer for dog documents. File URL is an authenticated API route."""
     download_url = serializers.SerializerMethodField()
     has_extraction_data = serializers.BooleanField(read_only=True)
 
@@ -196,7 +196,10 @@ class DogDocumentSerializer(serializers.ModelSerializer):
 
     def get_download_url(self, obj):
         if obj.file:
-            return obj.file.url
+            from django.urls import reverse
+            path = reverse('patients:dog-document-file', kwargs={'dog_id': obj.dog_id, 'pk': obj.pk})
+            request = self.context.get('request')
+            return request.build_absolute_uri(path) if request else path
         return None
 
 
@@ -232,5 +235,9 @@ class DogDetailSerializer(DogSerializer):
 
     def get_documents(self, obj: Dog) -> list:
         """Get all documents for this dog (max 10)."""
+        from apps.subscriptions.permissions import has_pro_access
+        request = self.context.get('request')
+        if not request or obj.owner_id != request.user.pk or not has_pro_access(request.user):
+            return []
         docs = obj.documents.all()[:10]
-        return DogDocumentSerializer(docs, many=True).data
+        return DogDocumentSerializer(docs, many=True, context=self.context).data

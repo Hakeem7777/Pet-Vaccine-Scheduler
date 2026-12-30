@@ -27,6 +27,7 @@ from .serializers import (
 )
 from . import paypal
 from . import stripe_client
+from .permissions import has_pro_access
 
 logger = logging.getLogger(__name__)
 
@@ -826,11 +827,7 @@ class RecordPdfExportView(APIView):
         user = request.user
         User = get_user_model()
 
-        is_pro = False
-        try:
-            is_pro = user.subscription.is_pro
-        except Subscription.DoesNotExist:
-            pass
+        is_pro = has_pro_access(user)
 
         # Free users get exactly 1 PDF export ever
         if not is_pro and user.pdf_exports_used >= 1:
@@ -840,9 +837,11 @@ class RecordPdfExportView(APIView):
                 'redirect': '/pricing',
             }, status=status.HTTP_403_FORBIDDEN)
 
-        User.objects.filter(pk=user.pk).update(
-            pdf_exports_used=models.F('pdf_exports_used') + 1
-        )
+        quota = User.objects.filter(pk=user.pk)
+        if not is_pro:
+            quota = quota.filter(pdf_exports_used__lt=1)
+        if not quota.update(pdf_exports_used=models.F('pdf_exports_used') + 1):
+            return Response({'allowed': False, 'error': 'Free PDF export already used.', 'redirect': '/pricing'}, status=403)
         user.refresh_from_db(fields=['pdf_exports_used'])
         return Response({
             'allowed': True,

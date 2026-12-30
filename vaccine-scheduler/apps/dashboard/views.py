@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 from apps.patients.models import Dog, DogDocument
 from apps.patients.views import get_visible_dogs_queryset
 from apps.subscriptions.models import PromoCode, PromoCodeRedemption
+from apps.subscriptions.permissions import HasProSubscription
 from apps.vaccinations.models import VaccinationRecord
 from .filters import (
     AdminContactFilter,
@@ -79,8 +80,8 @@ class ClientDashboardView(APIView):
 
 
 class ReminderPreferenceView(APIView):
-    """GET/PUT reminder preferences for the authenticated user."""
-    permission_classes = [IsAuthenticated]
+    """GET/PUT reminder preferences for verified Pro users."""
+    permission_classes = [IsAuthenticated, HasProSubscription]
 
     def get(self, request):
         pref, _created = ReminderPreference.objects.get_or_create(user=request.user)

@@ -4,7 +4,7 @@ URL configuration for patients app.
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 
-from .views import DogViewSet, DogDocumentViewSet, download_all_documents
+from .views import DogViewSet, DogDocumentViewSet, download_all_documents, download_document
 
 app_name = 'patients'
 
@@ -15,6 +15,7 @@ urlpatterns = [
     path('', include(router.urls)),
 
     # Dog documents
+    path('dogs/<int:dog_id>/documents/<int:pk>/file/', download_document, name='dog-document-file'),
     path(
         'dogs/<int:dog_id>/documents/',
         DogDocumentViewSet.as_view({'get': 'list', 'post': 'create'}),

@@ -13,6 +13,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.patients.models import Dog, DogDocument
+from apps.patients.views import get_visible_dogs_queryset
+from apps.subscriptions.permissions import HasProSubscription, has_pro_access
 from apps.vaccinations.models import Vaccine, VaccinationRecord
 from apps.vaccinations.services import scheduler_service
 from .serializers import (
@@ -225,7 +227,7 @@ class AIStatusView(APIView):
 
     GET /api/ai/status/
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasProSubscription]
 
     def get(self, request):
         """Return the current status of the RAG service."""
@@ -238,7 +240,7 @@ class AIQueryView(APIView):
 
     POST /api/ai/query/
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasProSubscription]
     throttle_classes = [AIRateThrottle]
 
     def post(self, request):
@@ -292,7 +294,7 @@ class DogAIAnalysisView(APIView):
 
     POST /api/dogs/{dog_id}/ai-analysis/
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasProSubscription]
     throttle_classes = [AIRateThrottle]
 
     def post(self, request, dog_id: int):
@@ -316,7 +318,7 @@ class DogAIAnalysisView(APIView):
         """
         # Verify dog ownership
         dog = get_object_or_404(
-            Dog.objects.filter(owner=request.user),
+            get_visible_dogs_queryset(request.user),
             pk=dog_id
         )
 
@@ -437,8 +439,7 @@ class AIChatView(APIView):
     def _check_subscription(self, user):
         """Check if user has a paid plan with AI chat access. Returns (allowed, error_response)."""
         try:
-            sub = user.subscription
-            if not sub.has_ai_chat:
+            if not has_pro_access(user):
                 return False, Response(
                     {'error': 'A paid plan is required to use the AI chatbot.', 'upgrade_required': True},
                     status=status.HTTP_403_FORBIDDEN,
@@ -498,11 +499,13 @@ class AIChatView(APIView):
 
         # Handle multi-dog context (dog_ids takes precedence over dog_id)
         if dog_ids and len(dog_ids) > 0:
-            dogs = Dog.objects.filter(
-                owner=request.user,
-                pk__in=dog_ids[:self.MAX_DOGS_IN_CONTEXT]
+            requested_ids = set(dog_ids[:self.MAX_DOGS_IN_CONTEXT])
+            dogs = get_visible_dogs_queryset(request.user).filter(
+                pk__in=requested_ids
             ).prefetch_related('vaccination_records__vaccine')
 
+            if dogs.count() != len(requested_ids):
+                return Response({'detail': 'Dog not found.'}, status=404)
             if dogs.exists():
                 dog_context = self._build_multi_dog_context(dogs)
                 context_parts.append(self._format_multi_dog_context(dogs, selected_noncore))
@@ -510,13 +513,13 @@ class AIChatView(APIView):
         # Fall back to single dog_id for backward compatibility
         elif dog_id:
             try:
-                dog = Dog.objects.filter(owner=request.user).prefetch_related(
+                dog = get_visible_dogs_queryset(request.user).prefetch_related(
                     'vaccination_records__vaccine'
                 ).get(pk=dog_id)
                 dog_context = self._build_dog_context(dog)
                 context_parts.append(self._format_dog_context(dog, selected_noncore))
             except Dog.DoesNotExist:
-                pass
+                return Response({'detail': 'Dog not found.'}, status=404)
 
         # Build conversation context from history
         if history:
@@ -735,7 +738,7 @@ class DocumentExtractView(APIView):
         """
         # Verify dog ownership
         dog = get_object_or_404(
-            Dog.objects.filter(owner=request.user),
+            get_visible_dogs_queryset(request.user),
             pk=dog_id
         )
 
@@ -766,7 +769,7 @@ class DocumentExtractView(APIView):
             # Save document to R2 if user has active subscription and under limit
             document_saved = False
             try:
-                has_active_sub = getattr(request.user, 'subscription', None) and request.user.subscription.is_active
+                has_active_sub = has_pro_access(request.user)
                 if has_active_sub and DogDocument.objects.filter(dog=dog).count() < 10:
                     uploaded_file.seek(0)
                     DogDocument.objects.create(
@@ -1031,7 +1034,7 @@ class ApplyExtractionView(APIView):
         """
         # Verify dog ownership
         dog = get_object_or_404(
-            Dog.objects.filter(owner=request.user),
+            get_visible_dogs_queryset(request.user),
             pk=dog_id
         )
 

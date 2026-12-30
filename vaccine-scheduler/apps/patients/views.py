@@ -4,7 +4,9 @@ Views for patient (dog) management.
 import io
 import zipfile
 
-from django.http import HttpResponse
+from django.http import HttpResponse, FileResponse, Http404
+from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, status
 from rest_framework.decorators import api_view, permission_classes as perm_classes
@@ -12,7 +14,7 @@ from rest_framework.parsers import MultiPartParser, FormParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from apps.subscriptions.permissions import HasActiveSubscription
+from apps.subscriptions.permissions import HasActiveSubscription, has_pro_access
 from apps.vaccinations.models import VaccinationRecord
 from .models import Dog, DogDocument
 from .serializers import (
@@ -29,16 +31,10 @@ def get_visible_dogs_queryset(user):
     """
     all_dogs = Dog.objects.filter(owner=user)
 
-    has_active_sub = False
-    try:
-        has_active_sub = user.subscription.is_active
-    except Exception:
-        pass
-
-    if has_active_sub:
+    if has_pro_access(user):
         return all_dogs
 
-    newest_dog_id = all_dogs.order_by('-created_at').values('id')[:1]
+    newest_dog_id = all_dogs.order_by('-created_at', '-pk').values('id')[:1]
     return all_dogs.filter(id__in=newest_dog_id)
 
 
@@ -74,11 +70,13 @@ class DogViewSet(viewsets.ModelViewSet):
         """Set the owner to the current user when creating a dog."""
         serializer.save(owner=self.request.user)
 
+    @transaction.atomic
     def create(self, request, *args, **kwargs):
         """Create a new dog and return full details. Enforces subscription dog limits."""
         # Check dog limit based on subscription
-        current_count = Dog.objects.filter(owner=request.user).count()
-        dog_limit = self._get_dog_limit(request.user)
+        owner = get_user_model().objects.select_for_update().get(pk=request.user.pk)
+        current_count = Dog.objects.filter(owner=owner).count()
+        dog_limit = self._get_dog_limit(owner)
 
         if dog_limit is not None and current_count >= dog_limit:
             return Response(
@@ -102,14 +100,7 @@ class DogViewSet(viewsets.ModelViewSet):
 
     def _get_dog_limit(self, user):
         """Return dog limit based on user's subscription. None means unlimited."""
-        try:
-            sub = user.subscription
-            if sub.is_active:
-                return sub.dog_limit
-        except Exception:
-            pass
-        # No active subscription - free tier limit
-        return 1
+        return None if has_pro_access(user) else 1
 
 
 class DogDocumentViewSet(viewsets.ModelViewSet):
@@ -129,7 +120,7 @@ class DogDocumentViewSet(viewsets.ModelViewSet):
     def get_dog(self):
         dog_id = self.kwargs.get('dog_id')
         return get_object_or_404(
-            Dog.objects.filter(owner=self.request.user),
+            get_visible_dogs_queryset(self.request.user),
             pk=dog_id
         )
 
@@ -165,7 +156,7 @@ class DogDocumentViewSet(viewsets.ModelViewSet):
             content_type=getattr(uploaded_file, 'content_type', 'application/octet-stream'),
         )
 
-        output_serializer = DogDocumentSerializer(doc)
+        output_serializer = DogDocumentSerializer(doc, context=self.get_serializer_context())
         return Response(output_serializer.data, status=status.HTTP_201_CREATED)
 
     def destroy(self, request, *args, **kwargs):
@@ -199,7 +190,7 @@ class DogDocumentViewSet(viewsets.ModelViewSet):
 @perm_classes([IsAuthenticated, HasActiveSubscription])
 def download_all_documents(request, dog_id):
     """Stream a zip of all documents for a dog."""
-    dog = get_object_or_404(Dog.objects.filter(owner=request.user), pk=dog_id)
+    dog = get_object_or_404(get_visible_dogs_queryset(request.user), pk=dog_id)
     docs = DogDocument.objects.filter(dog=dog)
 
     if not docs.exists():
@@ -212,7 +203,10 @@ def download_all_documents(request, dog_id):
             try:
                 data = doc.file.read()
                 # Deduplicate filenames within the zip
-                name = doc.original_filename
+                # ZIP entries must not contain directory or traversal components.
+                name = doc.original_filename.replace('\\', '/').split('/')[-1]
+                if name in ('', '.', '..'):
+                    name = f'document-{doc.pk}'
                 if name in seen_names:
                     seen_names[name] += 1
                     base, _, ext = name.rpartition('.')
@@ -226,4 +220,26 @@ def download_all_documents(request, dog_id):
     buf.seek(0)
     response = HttpResponse(buf.read(), content_type='application/zip')
     response['Content-Disposition'] = f'attachment; filename="documents-{dog.name}.zip"'
+    response['Cache-Control'] = 'private, no-store'
+    return response
+
+
+@api_view(['GET'])
+@perm_classes([IsAuthenticated, HasActiveSubscription])
+def download_document(request, dog_id, pk):
+    """Serve private documents only after checking the current account and plan."""
+    dog = get_object_or_404(get_visible_dogs_queryset(request.user), pk=dog_id)
+    doc = get_object_or_404(DogDocument, dog=dog, pk=pk)
+    from apps.storage.validators import ALLOWED_DOCUMENT_TYPES
+    safe_type = doc.content_type if doc.content_type in ALLOWED_DOCUMENT_TYPES else 'application/octet-stream'
+    try:
+        stream = doc.file.open('rb')
+    except (FileNotFoundError, ValueError):
+        raise Http404('Document unavailable.')
+    response = FileResponse(stream, content_type=safe_type,
+                            as_attachment=safe_type == 'application/octet-stream',
+                            filename=doc.original_filename)
+    response['Cache-Control'] = 'private, no-store'
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['X-Frame-Options'] = 'SAMEORIGIN'
     return response

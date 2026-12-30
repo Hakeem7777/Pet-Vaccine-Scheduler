@@ -15,7 +15,7 @@ from rest_framework.views import APIView
 
 from apps.patients.models import Dog
 from apps.patients.views import get_visible_dogs_queryset
-from apps.subscriptions.models import Subscription
+from apps.subscriptions.permissions import has_pro_access
 from apps.email_service.pdf_generator import generate_schedule_pdf
 from .models import Vaccine, VaccinationRecord
 from .serializers import (
@@ -182,11 +182,7 @@ class SchedulePdfView(APIView):
         )
 
         # PDF export quota check
-        is_pro = False
-        try:
-            is_pro = user.subscription.is_pro
-        except Subscription.DoesNotExist:
-            pass
+        is_pro = has_pro_access(user)
 
         if not is_pro and user.pdf_exports_used >= 1:
             return Response({
@@ -250,14 +246,17 @@ class SchedulePdfView(APIView):
         )
 
         # Record the export
-        User.objects.filter(pk=user.pk).update(
-            pdf_exports_used=models.F('pdf_exports_used') + 1
-        )
+        quota = User.objects.filter(pk=user.pk)
+        if not is_pro:
+            quota = quota.filter(pdf_exports_used__lt=1)
+        if not quota.update(pdf_exports_used=models.F('pdf_exports_used') + 1):
+            return Response({'allowed': False, 'error': 'Free PDF export already used.', 'redirect': '/pricing'}, status=403)
 
         # Return PDF file
         filename = f"{dog.name}_vaccination_schedule.pdf".replace(' ', '_')
         response = HttpResponse(pdf_bytes, content_type='application/pdf')
         response['Content-Disposition'] = f'attachment; filename="{filename}"'
+        response['Cache-Control'] = 'private, no-store'
         return response
 
 

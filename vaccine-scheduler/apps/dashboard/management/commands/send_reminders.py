@@ -13,6 +13,7 @@ from django.utils import timezone
 
 from apps.dashboard.models import ReminderPreference, ReminderLog
 from apps.patients.views import get_visible_dogs_queryset
+from apps.subscriptions.permissions import has_pro_access
 from apps.vaccinations.services import scheduler_service
 
 logger = logging.getLogger(__name__)
@@ -87,6 +88,8 @@ class Command(BaseCommand):
 
         for pref in prefs:
             user = pref.user
+            if not has_pro_access(user):
+                continue
 
             # Check if the current hour in the user's timezone matches their preferred hour
             try:
