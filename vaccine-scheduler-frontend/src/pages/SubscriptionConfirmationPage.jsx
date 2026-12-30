@@ -94,7 +94,8 @@ function SubscriptionConfirmationPage() {
   } = useAuth();
 
   const [stripeReady, setStripeReady] = useState(false);
-  const [stripeVerified, setStripeVerified] = useState(false);
+  const [stripeVerifiedSession, setStripeVerifiedSession] = useState(null);
+  const [stripePurchase, setStripePurchase] = useState(null);
   const refreshRef = useRef(refreshUser);
   refreshRef.current = refreshUser;
 
@@ -122,10 +123,16 @@ function SubscriptionConfirmationPage() {
   useEffect(() => {
     let cancelled = false;
     if (isStripeReturn) {
+      setStripeReady(false);
+      setStripeVerifiedSession(null);
+      setStripePurchase(null);
       verifyStripeCheckout(stripeSessionId)
-        .then(async () => {
+        .then(async (result) => {
           await refreshRef.current();
-          if (!cancelled) setStripeVerified(true);
+          if (!cancelled) {
+            setStripePurchase(result?.purchase_details || null);
+            setStripeVerifiedSession(stripeSessionId);
+          }
         })
         .catch(() => {})
         .finally(() => { if (!cancelled) setStripeReady(true); });
@@ -133,7 +140,7 @@ function SubscriptionConfirmationPage() {
     return () => { cancelled = true; };
   }, [isStripeReturn, stripeSessionId]);
 
-  const confirmed = isPaid && (!isStripeReturn || (stripeReady && stripeVerified));
+  const confirmed = isPaid && (!isStripeReturn || (stripeReady && stripeVerifiedSession === stripeSessionId));
 
   // Track the successful subscription conversion once.
   useEffect(() => {
@@ -208,13 +215,19 @@ function SubscriptionConfirmationPage() {
           checkoutContext.payment_method ||
           'unknown';
 
+    // PayPal currently verifies the fixed USD plan server-side; Stripe returns
+    // actual Checkout revenue. Do not invent a Stripe value if unavailable.
+    const purchase = isStripeReturn
+      ? stripePurchase
+      : { value: 19.99, currency: 'USD' };
+    const hasValue = Number.isFinite(purchase?.value) && purchase.value >= 0 && purchase.currency === 'USD';
+
     const sent = trackEventOnce(
       'purchase',
       transactionId,
       {
         transaction_id: transactionId,
-        value: 19.99,
-        currency: 'USD',
+        ...(hasValue ? { value: purchase.value, currency: purchase.currency, tax: purchase.tax, shipping: purchase.shipping } : {}),
         payment_method: paymentMethod,
         feature,
         source: upgradeSource,
@@ -222,7 +235,7 @@ function SubscriptionConfirmationPage() {
           {
             item_id: 'pro_care_monthly',
             item_name: 'Pro Care Plan',
-            price: 19.99,
+            ...(hasValue ? { price: purchase.value } : {}),
             quantity: 1,
           },
         ],
@@ -238,6 +251,7 @@ function SubscriptionConfirmationPage() {
     stripeReady,
     confirmed,
     stripeSessionId,
+    stripePurchase,
   ]);
 
   const fireConfetti = useCallback(() => {

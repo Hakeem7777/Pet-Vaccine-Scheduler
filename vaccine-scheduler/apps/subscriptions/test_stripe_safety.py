@@ -31,8 +31,9 @@ class StripeSafetyTests(TestCase):
                            payment_provider='stripe', status='pending')
         self.assertFalse(sub.is_active)
 
+    @patch('apps.subscriptions.stripe_client.retrieve_subscription_billing_period', return_value=(None, None))
     @patch('apps.brevo.services.sync_plan_change')
-    def test_repeated_checkout_does_not_reactivate_cancelled_subscription(self, sync):
+    def test_repeated_checkout_does_not_reactivate_cancelled_subscription(self, sync, billing):
         sub, _ = _activate_subscription_from_checkout(self.session)
         self.assertIsNotNone(sub)
         sub.status = 'cancelled'
@@ -178,3 +179,61 @@ class StripeSafetyTests(TestCase):
         with self.assertRaises(ValueError):
             create_checkout_session('price_test', self.user, 'https://example.test/success', 'https://example.test/pricing')
         create.assert_called_once()
+
+    @patch('apps.subscriptions.stripe_client.stripe.Subscription.retrieve')
+    def test_billing_period_reads_current_item_fields(self, retrieve):
+        from apps.subscriptions.stripe_client import retrieve_subscription_billing_period
+        retrieve.return_value.to_dict.return_value = {
+            'items': {'data': [{'current_period_start': 1800000000, 'current_period_end': 1802500000}]}
+        }
+        self.assertEqual(retrieve_subscription_billing_period('sub_test_1'), (1800000000, 1802500000))
+
+    @patch('apps.subscriptions.stripe_client.stripe.Subscription.retrieve')
+    def test_billing_period_supports_legacy_fields(self, retrieve):
+        from apps.subscriptions.stripe_client import retrieve_subscription_billing_period
+        retrieve.return_value.to_dict.return_value = {
+            'current_period_start': 1800000000, 'current_period_end': 1802500000
+        }
+        self.assertEqual(retrieve_subscription_billing_period('sub_test_1'), (1800000000, 1802500000))
+
+    @patch('apps.brevo.services.sync_plan_change')
+    @patch('apps.subscriptions.stripe_client.retrieve_subscription_billing_period', return_value=(1800000000, 1802500000))
+    def test_new_subscription_stores_provider_period(self, billing, sync):
+        from datetime import datetime, timezone
+        sub, _ = _activate_subscription_from_checkout(self.session)
+        self.assertEqual(sub.current_period_start, datetime.fromtimestamp(1800000000, tz=timezone.utc))
+        self.assertEqual(sub.current_period_end, datetime.fromtimestamp(1802500000, tz=timezone.utc))
+
+    def test_purchase_revenue_uses_provider_amount_excluding_tax(self):
+        from apps.subscriptions.views import _stripe_purchase_details
+        self.assertEqual(_stripe_purchase_details({'amount_total': 1549, 'currency': 'usd',
+                            'total_details': {'amount_tax': 50, 'amount_shipping': 0}}),
+                         {'value': 14.99, 'currency': 'USD', 'tax': 0.5, 'shipping': 0.0})
+        self.assertIsNone(_stripe_purchase_details({'currency': 'usd'}))
+        self.assertIsNone(_stripe_purchase_details({'amount_total': 1999, 'currency': 'jpy'}))
+        self.assertIsNone(_stripe_purchase_details({'amount_total': 1999, 'currency': 'usd',
+                                                     'total_details': {'amount_tax': 3000}}))
+
+    @patch('apps.subscriptions.views._activate_subscription_from_checkout')
+    @patch('apps.subscriptions.stripe_client.retrieve_checkout_session')
+    def test_verify_checkout_returns_actual_purchase_details(self, retrieve, activate):
+        retrieve.return_value.to_dict.return_value = {**self.session, 'amount_total': 1499, 'currency': 'usd'}
+        sub = Subscription.objects.create(user=self.user, plan='pro', billing_cycle='monthly',
+                                          payment_provider='stripe', status='active')
+        activate.return_value = (sub, False)
+        self.client.force_authenticate(user=self.user)
+        response = self.client.post('/api/subscriptions/stripe/verify-checkout/', {'session_id': 'cs_test_paid'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['purchase_details']['value'], 14.99)
+        self.assertEqual(response.data['purchase_details']['currency'], 'USD')
+
+    @patch.dict('os.environ', {'RESEND_API_KEY': 'test-only'})
+    @patch('apps.email_service.services.EmailService')
+    @patch('apps.brevo.services.sync_plan_change')
+    @patch('apps.subscriptions.stripe_client.retrieve_subscription_billing_period', return_value=(1800000000, 1802500000))
+    def test_confirmation_email_uses_provider_billing_date(self, billing, sync, email_service):
+        from datetime import datetime, timezone
+        sub, _ = _activate_subscription_from_checkout(self.session)
+        kwargs = email_service.return_value.send_subscription_confirmation_email.call_args.kwargs
+        self.assertEqual(kwargs['period_end'], datetime.fromtimestamp(1802500000, tz=timezone.utc).strftime('%B %d, %Y'))
+        self.assertEqual(kwargs['period_start'], sub.current_period_start.strftime('%B %d, %Y'))

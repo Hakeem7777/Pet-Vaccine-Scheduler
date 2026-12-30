@@ -2,7 +2,7 @@ import logging
 import json
 import os
 
-from datetime import timedelta, timezone as datetime_timezone
+from datetime import datetime, timedelta, timezone as datetime_timezone
 
 from dateutil import parser as date_parser
 from django.conf import settings
@@ -28,6 +28,31 @@ from . import paypal
 from . import stripe_client
 
 logger = logging.getLogger(__name__)
+
+
+def _stripe_billing_period(stripe_sub_id):
+    try:
+        start, end = stripe_client.retrieve_subscription_billing_period(stripe_sub_id)
+        if start is not None and end is not None:
+            return (datetime.fromtimestamp(start, tz=datetime_timezone.utc),
+                    datetime.fromtimestamp(end, tz=datetime_timezone.utc))
+    except Exception:
+        logger.warning("Could not retrieve Stripe subscription billing period")
+    return None, None
+
+
+def _stripe_purchase_details(session):
+    """GA4 revenue for the verified USD Checkout payment, excluding tax/shipping."""
+    total = session.get('amount_total')
+    details = session.get('total_details') or {}
+    if session.get('currency') != 'usd' or type(total) is not int or total < 0:
+        return None
+    tax = details.get('amount_tax', 0)
+    shipping = details.get('amount_shipping', 0)
+    if any(type(n) is not int or n < 0 for n in (tax, shipping)) or tax + shipping > total:
+        return None
+    return {'value': (total - tax - shipping) / 100, 'currency': 'USD',
+            'tax': tax / 100, 'shipping': shipping / 100}
 
 
 @transaction.atomic
@@ -59,9 +84,16 @@ def _activate_subscription_from_checkout(session):
     # A repeated checkout callback must never reactivate a cancelled subscription
     # or reset its refund window.
     if existing and existing.stripe_subscription_id == stripe_sub_id:
+        if existing.status == 'active' and existing.current_period_end is None:
+            start, end = _stripe_billing_period(stripe_sub_id)
+            if start and end:
+                existing.current_period_start = start
+                existing.current_period_end = end
+                existing.save(update_fields=['current_period_start', 'current_period_end', 'updated_at'])
         return existing, False
     if existing and existing.is_active:
         return None, False
+    period_start, period_end = _stripe_billing_period(stripe_sub_id)
     sub, created = Subscription.objects.update_or_create(
         user=user,
         defaults={
@@ -73,8 +105,8 @@ def _activate_subscription_from_checkout(session):
             'stripe_customer_id': stripe_customer_id,
             'paypal_subscription_id': None,
             'paypal_order_id': None,
-            'current_period_start': timezone.now(),
-            'current_period_end': None,
+            'current_period_start': period_start or timezone.now(),
+            'current_period_end': period_end,
             'cancelled_at': None,
             'refunded_at': None,
             'refund_amount': None,
@@ -109,8 +141,8 @@ def _activate_subscription_from_checkout(session):
                 plan='Pro Care',
                 price='$19.99',
                 billing_cycle='monthly',
-                period_start=timezone.now().strftime("%B %d, %Y"),
-                period_end=None,
+                period_start=sub.current_period_start.strftime("%B %d, %Y"),
+                period_end=sub.current_period_end.strftime("%B %d, %Y") if sub.current_period_end else None,
                 is_promo=False,
             )
     except Exception:
@@ -710,7 +742,9 @@ class VerifyStripeCheckoutView(APIView):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
-        return Response(SubscriptionSerializer(sub).data)
+        data = dict(SubscriptionSerializer(sub).data)
+        data['purchase_details'] = _stripe_purchase_details(session_data)
+        return Response(data)
 
 
 @method_decorator(csrf_exempt, name='dispatch')

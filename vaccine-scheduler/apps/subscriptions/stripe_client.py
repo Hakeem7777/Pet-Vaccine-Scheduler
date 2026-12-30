@@ -59,6 +59,22 @@ def retrieve_checkout_session(session_id):
     return stripe.checkout.Session.retrieve(session_id)
 
 
+def retrieve_subscription_billing_period(stripe_subscription_id):
+    """Read the provider billing period (new item-level and legacy APIs)."""
+    subscription = stripe.Subscription.retrieve(stripe_subscription_id).to_dict()
+    start, end = subscription.get('current_period_start'), subscription.get('current_period_end')
+    if start is None or end is None:
+        items = (subscription.get('items') or {}).get('data') or []
+        periods = [(item.get('current_period_start'), item.get('current_period_end')) for item in items]
+        periods = [(s, e) for s, e in periods if type(s) is int and type(e) is int and 0 < s < e]
+        if periods:
+            # Pro Care has one recurring item; earliest ending item is conservative.
+            start, end = min(periods, key=lambda period: period[1])
+    if type(start) is int and type(end) is int and 0 < start < end:
+        return start, end
+    return None, None
+
+
 def cancel_subscription(stripe_subscription_id):
     """Cancel a Stripe subscription."""
     stripe.Subscription.cancel(stripe_subscription_id)
