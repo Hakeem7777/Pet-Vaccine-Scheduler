@@ -20,7 +20,6 @@ SECRET_KEY = _secret_key
 DEBUG = False
 
 # Security settings
-SECURE_BROWSER_XSS_FILTER = True
 SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = 'DENY'
 
@@ -60,23 +59,19 @@ CSRF_TRUSTED_ORIGINS = _csrf_origins_env.split(',') if _csrf_origins_env else [
 ]
 CSRF_TRUSTED_ORIGINS = [o.strip() for o in CSRF_TRUSTED_ORIGINS if o.strip()]
 
-# Content Security Policy (requires django-csp)
-CSP_DEFAULT_SRC = ("'self'",)
-CSP_SCRIPT_SRC = ("'self'", "https://*.paypal.com", "https://*.paypalobjects.com")
-CSP_STYLE_SRC = ("'self'", "'unsafe-inline'", "https://fonts.googleapis.com")
-CSP_IMG_SRC = ("'self'", "data:", "https:")
-CSP_FONT_SRC = ("'self'", "data:", "https://fonts.gstatic.com")
-CSP_CONNECT_SRC = ("'self'", "https://*.paypal.com", "https://*.paypalobjects.com")
-CSP_FRAME_SRC = ("'self'", "https://*.paypal.com", "https://*.paypalobjects.com")
-
-# Security: Block known-malicious paths before any processing
-MIDDLEWARE.insert(0, 'config.middleware.SecurityBlockMiddleware')
-
-# WhiteNoise for static file serving
-MIDDLEWARE.insert(1, 'whitenoise.middleware.WhiteNoiseMiddleware')
-
-# Permissions-Policy header
-MIDDLEWARE.append('config.middleware.PermissionsPolicyMiddleware')
+# Browser response security must wrap WhiteNoise, early errors and CORS.
+# The resource CSP starts in report-only mode while third-party flows are tested.
+MIDDLEWARE = [
+    'config.middleware.BrowserSecurityMiddleware',
+    'django.middleware.security.SecurityMiddleware',
+    'corsheaders.middleware.CorsMiddleware',
+    'config.middleware.SecurityBlockMiddleware',
+    'whitenoise.middleware.WhiteNoiseMiddleware',
+    *[m for m in MIDDLEWARE if m not in (
+        'django.middleware.security.SecurityMiddleware',
+        'corsheaders.middleware.CorsMiddleware',
+    )],
+]
 
 # Static files configuration
 STATIC_URL = '/static/'
@@ -104,11 +99,10 @@ CORS_ALLOWED_ORIGINS = [
     if origin.strip()
 ]
 
-# If no specific origins set, allow same-origin (frontend served from same domain)
-if not CORS_ALLOWED_ORIGINS:
-    CORS_ALLOW_ALL_ORIGINS = False
-    # Allow requests from the same host
-    CORS_ALLOW_CREDENTIALS = True
+# Credentialed CORS is opt-in for exact configured origins only.
+CORS_ALLOW_ALL_ORIGINS = False
+CORS_ALLOWED_ORIGIN_REGEXES = []
+CORS_ALLOW_CREDENTIALS = True
 
 # Frontend URL for password reset emails and other links
 FRONTEND_URL = os.getenv('FRONTEND_URL', 'https://petvaxcalendar.com')

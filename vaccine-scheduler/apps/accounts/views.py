@@ -156,6 +156,7 @@ class RegisterView(APIView):
     throttle_classes = [AuthRateThrottle]
 
     def post(self, request):
+        CookieJWTAuthentication._enforce_csrf(request)
         serializer = PendingRegistrationSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -264,6 +265,7 @@ class VerifyOTPView(APIView):
     throttle_classes = [AuthRateThrottle, OTPVerifyThrottle]
 
     def post(self, request):
+        CookieJWTAuthentication._enforce_csrf(request)
         serializer = OTPVerificationSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 

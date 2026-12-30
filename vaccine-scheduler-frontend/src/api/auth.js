@@ -7,11 +7,13 @@ export async function login(email, password) {
 }
 
 export async function register(data) {
+  await client.get('/auth/csrf/');
   const response = await client.post('/auth/register/', data);
   return response.data;
 }
 
 export async function verifyOTP(email, otp) {
+  await client.get('/auth/csrf/');
   const response = await client.post('/auth/verify-otp/', { email, otp });
   return response.data;
 }
