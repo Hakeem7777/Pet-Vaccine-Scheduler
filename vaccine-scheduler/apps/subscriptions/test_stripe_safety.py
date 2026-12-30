@@ -7,7 +7,10 @@ from types import SimpleNamespace
 from django.test import TestCase, override_settings
 from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient
-from apps.subscriptions.models import Subscription, StripeWebhookEvent
+from apps.subscriptions.models import Subscription, StripeWebhookEvent, StripeCheckoutAttempt
+from apps.subscriptions.checkout import create_or_recover_checkout, CheckoutBlocked
+from django.utils import timezone
+from datetime import timedelta
 from apps.subscriptions.views import _activate_subscription_from_checkout
 
 @override_settings(STRIPE_WEBHOOK_SECRET='whsec_ci_only')
@@ -82,73 +85,13 @@ class StripeSafetyTests(TestCase):
         with override_settings(STRIPE_WEBHOOK_SECRET=''):
             self.assertEqual(gate(factory.post(path, HTTP_STRIPE_SIGNATURE='example')).status_code, 401)
 
-    @patch('apps.subscriptions.stripe_client.retrieve_checkout_session')
-    @patch('apps.subscriptions.stripe_client.stripe.checkout.Session.create')
-    @patch('apps.subscriptions.stripe_client.time.time', return_value=18000)
-    def test_repeated_checkout_uses_same_provider_idempotency_key(self, clock, create, retrieve):
-        create.return_value.id = 'cs_test_open'
-        retrieve.return_value = self.checkout_session('cs_test_open', 'open', 'unpaid')
-        from apps.subscriptions.stripe_client import create_checkout_session
-        args = ('price_test', self.user, 'https://example.test/success', 'https://example.test/pricing')
-        create_checkout_session(*args)
-        create_checkout_session(*args)
-        self.assertEqual(create.call_args_list[0].kwargs['idempotency_key'],
-                         create.call_args_list[1].kwargs['idempotency_key'])
-
     def checkout_session(self, session_id, status, payment_status, subscription=None):
         return SimpleNamespace(id=session_id, status=status, payment_status=payment_status,
                                subscription=subscription, url='https://checkout.stripe.com/test',
                                metadata={'user_id': str(self.user.pk)})
 
-    @patch('apps.subscriptions.stripe_client.retrieve_checkout_session')
-    @patch('apps.subscriptions.stripe_client.stripe.checkout.Session.create')
-    @patch('apps.subscriptions.stripe_client.time.time', return_value=18000)
-    def test_expired_cached_session_is_replaced_with_deterministic_key(self, clock, create, retrieve):
-        from apps.subscriptions.stripe_client import create_checkout_session
-        expired = self.checkout_session('cs_test_expired', 'expired', 'unpaid')
-        fresh = self.checkout_session('cs_test_fresh', 'open', 'unpaid')
-        create.side_effect = [expired, fresh, expired, fresh]
-        retrieve.side_effect = [expired, fresh, expired, fresh]
-        args = ('price_test', self.user, 'https://example.test/success', 'https://example.test/pricing')
-        self.assertEqual(create_checkout_session(*args).id, fresh.id)
-        self.assertEqual(create_checkout_session(*args).id, fresh.id)
-        keys = [c.kwargs['idempotency_key'] for c in create.call_args_list]
-        self.assertNotEqual(keys[0], keys[1])
-        self.assertEqual(keys[:2], keys[2:])
-
-    @patch('apps.subscriptions.stripe_client.retrieve_checkout_session')
-    @patch('apps.subscriptions.stripe_client.stripe.checkout.Session.create')
-    def test_paid_cached_session_requires_recovery_not_new_charge(self, create, retrieve):
-        from apps.subscriptions.stripe_client import create_checkout_session
-        paid = self.checkout_session('cs_test_paid', 'complete', 'paid', 'sub_test_1')
-        create.return_value = paid
-        retrieve.return_value = paid
-        result = create_checkout_session('price_test', self.user, 'https://example.test/success', 'https://example.test/pricing')
-        self.assertEqual(result.id, paid.id)
-        create.assert_called_once()
-
-    @patch('apps.subscriptions.stripe_client.stripe.Subscription.retrieve')
-    @patch('apps.subscriptions.stripe_client.retrieve_checkout_session')
-    @patch('apps.subscriptions.stripe_client.stripe.checkout.Session.create')
-    def test_cancelled_subscription_can_start_new_checkout_only_if_provider_confirms(self, create, retrieve, retrieve_sub):
-        from apps.subscriptions.stripe_client import create_checkout_session
-        paid = self.checkout_session('cs_test_paid', 'complete', 'paid', 'sub_test_1')
-        fresh = self.checkout_session('cs_test_fresh', 'open', 'unpaid')
-        args = ('price_test', self.user, 'https://example.test/success', 'https://example.test/pricing')
-        create.return_value = paid
-        retrieve.return_value = paid
-        retrieve_sub.return_value.status = 'active'
-        self.assertEqual(create_checkout_session(*args, cancelled_subscription_id='sub_test_1').id, paid.id)
-        create.assert_called_once()
-        create.reset_mock()
-        create.side_effect = [paid, fresh]
-        retrieve.side_effect = [paid, fresh]
-        retrieve_sub.return_value.status = 'canceled'
-        self.assertEqual(create_checkout_session(*args, cancelled_subscription_id='sub_test_1').id, fresh.id)
-        self.assertEqual(create.call_count, 2)
-
     @override_settings(FRONTEND_URL='https://example.test', STRIPE_PRO_MONTHLY_PRICE_ID='price_test')
-    @patch('apps.subscriptions.views.stripe_client.create_checkout_session')
+    @patch('apps.subscriptions.views.create_or_recover_checkout')
     def test_completed_session_returns_recovery_instead_of_closed_checkout_url(self, create):
         create.return_value = self.checkout_session('cs_test_paid', 'complete', 'paid', 'sub_test_1')
         self.client.force_authenticate(user=self.user)
@@ -158,7 +101,7 @@ class StripeSafetyTests(TestCase):
         self.assertEqual(response.data, {'recovery_session_id': 'cs_test_paid'})
 
     @override_settings(FRONTEND_URL='https://example.test', STRIPE_PRO_MONTHLY_PRICE_ID='price_test')
-    @patch('apps.subscriptions.views.stripe_client.create_checkout_session')
+    @patch('apps.subscriptions.views.create_or_recover_checkout')
     def test_unpaid_completed_session_blocks_another_payment(self, create):
         create.return_value = self.checkout_session('cs_test_pending', 'complete', 'unpaid')
         self.client.force_authenticate(user=self.user)
@@ -167,18 +110,6 @@ class StripeSafetyTests(TestCase):
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.data['code'], 'payment_pending')
         self.assertNotIn('checkout_url', response.data)
-
-    @patch('apps.subscriptions.stripe_client.retrieve_checkout_session')
-    @patch('apps.subscriptions.stripe_client.stripe.checkout.Session.create')
-    def test_mismatched_checkout_owner_is_rejected(self, create, retrieve):
-        from apps.subscriptions.stripe_client import create_checkout_session
-        session = self.checkout_session('cs_test_other', 'open', 'unpaid')
-        session.metadata['user_id'] = 'another-user'
-        create.return_value = session
-        retrieve.return_value = session
-        with self.assertRaises(ValueError):
-            create_checkout_session('price_test', self.user, 'https://example.test/success', 'https://example.test/pricing')
-        create.assert_called_once()
 
     @patch('apps.subscriptions.stripe_client.stripe.Subscription.retrieve')
     def test_billing_period_reads_current_item_fields(self, retrieve):
@@ -237,3 +168,132 @@ class StripeSafetyTests(TestCase):
         kwargs = email_service.return_value.send_subscription_confirmation_email.call_args.kwargs
         self.assertEqual(kwargs['period_end'], datetime.fromtimestamp(1802500000, tz=timezone.utc).strftime('%B %d, %Y'))
         self.assertEqual(kwargs['period_start'], sub.current_period_start.strftime('%B %d, %Y'))
+
+    def durable_checkout(self):
+        return create_or_recover_checkout(self.user, 'price_test',
+            'https://example.test/success', 'https://example.test/pricing')
+
+    def provider_session(self, attempt, status='open', payment_status='unpaid', subscription=None):
+        return SimpleNamespace(id=attempt.session_id or 'cs_test_' + str(attempt.request_key),
+            status=status, payment_status=payment_status, subscription=subscription,
+            url='https://checkout.stripe.com/test',
+            metadata={'user_id': str(self.user.pk), 'checkout_attempt': str(attempt.request_key)})
+
+    @patch('apps.subscriptions.stripe_client.retrieve_checkout_session')
+    @patch('apps.subscriptions.stripe_client.create_checkout_session_for_attempt')
+    def test_durable_checkout_reuses_session_after_old_time_window(self, create, retrieve):
+        def create_result(**kwargs):
+            attempt = StripeCheckoutAttempt.objects.get(request_key=kwargs['request_key'])
+            return self.provider_session(attempt)
+        create.side_effect = create_result
+        retrieve.side_effect = lambda sid: self.provider_session(StripeCheckoutAttempt.objects.get(session_id=sid))
+        first = self.durable_checkout()
+        StripeCheckoutAttempt.objects.update(created_at=timezone.now() - timedelta(hours=2))
+        second = self.durable_checkout()
+        self.assertEqual(first.id, second.id)
+        create.assert_called_once()
+
+    @patch('apps.subscriptions.stripe_client.retrieve_checkout_session')
+    @patch('apps.subscriptions.stripe_client.create_checkout_session_for_attempt')
+    def test_ambiguous_create_retry_reuses_durable_key(self, create, retrieve):
+        create.side_effect = RuntimeError('network timeout')
+        with self.assertRaises(RuntimeError):
+            self.durable_checkout()
+        attempt = StripeCheckoutAttempt.objects.get(user=self.user)
+        key = attempt.request_key
+        self.assertIsNone(attempt.session_id)
+        create.side_effect = lambda **kwargs: self.provider_session(attempt)
+        retrieve.return_value = self.provider_session(attempt)
+        self.durable_checkout()
+        self.assertEqual(create.call_args_list[0].kwargs['request_key'], key)
+        self.assertEqual(create.call_args_list[1].kwargs['request_key'], key)
+
+    @patch('apps.subscriptions.stripe_client.create_checkout_session_for_attempt')
+    def test_ambiguous_old_attempt_fails_closed(self, create):
+        attempt = StripeCheckoutAttempt.objects.create(user=self.user)
+        StripeCheckoutAttempt.objects.filter(pk=attempt.pk).update(created_at=timezone.now() - timedelta(hours=24))
+        with self.assertRaises(CheckoutBlocked):
+            self.durable_checkout()
+        create.assert_not_called()
+
+    @patch('apps.subscriptions.stripe_client.retrieve_checkout_session')
+    @patch('apps.subscriptions.stripe_client.create_checkout_session_for_attempt')
+    def test_expired_unpaid_attempt_replaced_and_retained(self, create, retrieve):
+        old = StripeCheckoutAttempt.objects.create(user=self.user, session_id='cs_test_expired')
+        def read(sid):
+            attempt = StripeCheckoutAttempt.objects.get(session_id=sid)
+            return self.provider_session(attempt, status='expired' if sid == old.session_id else 'open')
+        retrieve.side_effect = read
+        create.side_effect = lambda **kwargs: self.provider_session(StripeCheckoutAttempt.objects.get(request_key=kwargs['request_key']))
+        new = self.durable_checkout()
+        old.refresh_from_db()
+        self.assertIsNotNone(old.retired_at)
+        self.assertNotEqual(new.id, old.session_id)
+        self.assertEqual(StripeCheckoutAttempt.objects.filter(retired_at__isnull=True).count(), 1)
+        create.assert_called_once()
+
+    @patch('apps.subscriptions.stripe_client.retrieve_checkout_session')
+    @patch('apps.subscriptions.stripe_client.create_checkout_session_for_attempt')
+    def test_completed_payment_returns_existing_session_without_new_charge(self, create, retrieve):
+        old = StripeCheckoutAttempt.objects.create(user=self.user, session_id='cs_test_paid')
+        retrieve.return_value = self.provider_session(old, 'complete', 'paid', 'sub_test_1')
+        self.assertEqual(self.durable_checkout().id, old.session_id)
+        create.assert_not_called()
+
+    @patch('apps.subscriptions.stripe_client.retrieve_subscription_status')
+    @patch('apps.subscriptions.stripe_client.retrieve_checkout_session')
+    @patch('apps.subscriptions.stripe_client.create_checkout_session_for_attempt')
+    def test_cancelled_subscription_requires_provider_confirmation(self, create, retrieve, provider_status):
+        old = StripeCheckoutAttempt.objects.create(user=self.user, session_id='cs_test_paid')
+        Subscription.objects.create(user=self.user, plan='pro', billing_cycle='monthly',
+            payment_provider='stripe', status='cancelled', stripe_subscription_id='sub_test_1')
+        retrieve.side_effect = lambda sid: self.provider_session(
+            StripeCheckoutAttempt.objects.get(session_id=sid),
+            'complete' if sid == old.session_id else 'open',
+            'paid' if sid == old.session_id else 'unpaid',
+            'sub_test_1' if sid == old.session_id else None)
+        create.side_effect = lambda **kwargs: self.provider_session(StripeCheckoutAttempt.objects.get(request_key=kwargs['request_key']))
+        provider_status.return_value = 'active'
+        self.assertEqual(self.durable_checkout().id, old.session_id)
+        create.assert_not_called()
+        provider_status.return_value = 'canceled'
+        self.assertNotEqual(self.durable_checkout().id, old.session_id)
+        old.refresh_from_db()
+        self.assertIsNotNone(old.retired_at)
+        create.assert_called_once()
+
+    @patch('apps.subscriptions.stripe_client.retrieve_checkout_session')
+    def test_durable_checkout_rejects_mismatched_owner(self, retrieve):
+        attempt = StripeCheckoutAttempt.objects.create(user=self.user, session_id='cs_test_wrong')
+        retrieve.return_value = self.provider_session(attempt)
+        retrieve.return_value.metadata['user_id'] = 'wrong'
+        with self.assertRaises(CheckoutBlocked):
+            self.durable_checkout()
+
+    @patch('apps.subscriptions.stripe_client.create_checkout_session_for_attempt')
+    def test_existing_unresolved_subscription_blocks_checkout(self, create):
+        Subscription.objects.create(user=self.user, plan='pro', billing_cycle='monthly',
+            payment_provider='paypal', status='suspended')
+        with self.assertRaises(CheckoutBlocked):
+            self.durable_checkout()
+        create.assert_not_called()
+
+    @patch('apps.subscriptions.views._activate_subscription_from_checkout')
+    @patch('apps.subscriptions.stripe_client.retrieve_checkout_session')
+    def test_retired_checkout_cannot_reactivate_via_verify(self, retrieve, activate):
+        attempt = StripeCheckoutAttempt.objects.create(user=self.user, session_id='cs_test_retired',
+                                                        retired_at=timezone.now())
+        retrieve.return_value.to_dict.return_value = self.session
+        self.client.force_authenticate(user=self.user)
+        response = self.client.post('/api/subscriptions/stripe/verify-checkout/', {'session_id': attempt.session_id})
+        self.assertEqual(response.status_code, 409)
+        activate.assert_not_called()
+
+    @patch('apps.subscriptions.views._activate_subscription_from_checkout')
+    def test_retired_checkout_webhook_is_ignored(self, activate):
+        StripeCheckoutAttempt.objects.create(user=self.user, session_id='cs_test_retired',
+                                            retired_at=timezone.now())
+        event = {'id': 'evt_retired', 'object': 'event', 'type': 'checkout.session.completed',
+                 'data': {'object': {**self.session, 'id': 'cs_test_retired'}}}
+        self.assertEqual(self.send_event(event).status_code, 200)
+        activate.assert_not_called()

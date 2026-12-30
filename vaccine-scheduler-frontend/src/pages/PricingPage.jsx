@@ -274,7 +274,7 @@ function PricingPage() {
 
       window.location.href = checkout_url;
     } catch (err) {
-      setCheckoutError(err.response?.data?.code === 'payment_pending' ? 'A previous payment is still being confirmed. Do not pay again. Please check your account or contact support@petvaxcalendar.com.' : err.response?.status === 409 ? 'Your account already has an active subscription. Refresh this page to see your benefits.' : 'Unable to open secure checkout. Please try again or contact support@petvaxcalendar.com.');
+      setCheckoutError(err.response?.data?.code === 'checkout_blocked' ? 'A previous subscription or checkout needs to be resolved. Do not pay again if you were already charged. Please check your account or contact support@petvaxcalendar.com.' : err.response?.data?.code === 'payment_pending' ? 'A previous payment is still being confirmed. Do not pay again. Please check your account or contact support@petvaxcalendar.com.' : err.response?.status === 409 ? 'Your account already has an active subscription. Refresh this page to see your benefits.' : 'Unable to open secure checkout. Please try again or contact support@petvaxcalendar.com.');
       stripeInFlight.current = false;
       setStripeLoading(false);
     }

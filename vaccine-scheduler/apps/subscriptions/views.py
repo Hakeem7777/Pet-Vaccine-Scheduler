@@ -17,7 +17,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from django.contrib.auth import get_user_model
-from .models import Subscription, PayPalWebhookEvent, StripeWebhookEvent, PromoCode, PromoCodeRedemption
+from .models import Subscription, PayPalWebhookEvent, StripeWebhookEvent, PromoCode, PromoCodeRedemption, StripeCheckoutAttempt
+from .checkout import create_or_recover_checkout, CheckoutBlocked
 from .serializers import (
     SubscriptionSerializer,
     CreateSubscriptionSerializer,
@@ -629,8 +630,6 @@ class CreateStripeCheckoutView(APIView):
     permission_classes = [IsAuthenticated, HasVerifiedEmail]
 
     def post(self, request):
-        if Subscription.objects.filter(user=request.user, status='active').exists():
-            return Response({'error': 'You already have an active subscription.'}, status=status.HTTP_409_CONFLICT)
         serializer = CreateStripeCheckoutSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
@@ -650,18 +649,13 @@ class CreateStripeCheckoutView(APIView):
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
-        cancelled_subscription_id = Subscription.objects.filter(
-            user=request.user, status='cancelled', payment_provider='stripe'
-        ).values_list('stripe_subscription_id', flat=True).first()
-
         try:
-            session = stripe_client.create_checkout_session(
-                price_id=price_id,
-                user=request.user,
-                success_url=success_url,
-                cancel_url=cancel_url,
-                cancelled_subscription_id=cancelled_subscription_id,
+            session = create_or_recover_checkout(
+                price_id=price_id, user=request.user,
+                success_url=success_url, cancel_url=cancel_url,
             )
+        except CheckoutBlocked as exc:
+            return Response({'code': 'checkout_blocked', 'error': str(exc)}, status=status.HTTP_409_CONFLICT)
         except Exception:
             logger.exception("Failed to create Stripe checkout session for user %s", request.user.email)
             return Response(
@@ -735,6 +729,9 @@ class VerifyStripeCheckoutView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
+        if StripeCheckoutAttempt.objects.filter(session_id=session_id, retired_at__isnull=False).exists():
+            return Response({'error': 'This checkout is no longer eligible.'}, status=409)
+
         sub, created = _activate_subscription_from_checkout(session_data)
         if sub is None or not sub.is_active:
             return Response(
@@ -796,6 +793,8 @@ class StripeWebhookView(APIView):
             self._handle_invoice_paid(obj)
 
     def _handle_checkout_completed(self, session):
+        if session.get('id') and StripeCheckoutAttempt.objects.filter(session_id=session['id'], retired_at__isnull=False).exists():
+            return  # A safely retired checkout must never reactivate a membership.
         if session.get('payment_status') == 'paid':
             sub, _ = _activate_subscription_from_checkout(session)
             if sub is None:
