@@ -14,6 +14,7 @@ class SubscriptionSerializer(serializers.ModelSerializer):
     has_ai_chat = serializers.BooleanField(read_only=True)
     has_no_ads = serializers.BooleanField(read_only=True)
     is_refund_eligible = serializers.BooleanField(read_only=True)
+    refund_status = serializers.CharField(read_only=True)
 
     class Meta:
         model = Subscription
@@ -22,7 +23,7 @@ class SubscriptionSerializer(serializers.ModelSerializer):
             'is_paid', 'is_pro', 'can_export', 'can_use_reminders',
             'can_use_multi_pet', 'dog_limit', 'has_ai_chat', 'has_no_ads',
             'current_period_start', 'current_period_end', 'cancelled_at',
-            'created_at', 'refunded_at', 'refund_amount', 'is_refund_eligible',
+            'created_at', 'refunded_at', 'refund_amount', 'is_refund_eligible', 'refund_status',
         ]
         read_only_fields = fields
 

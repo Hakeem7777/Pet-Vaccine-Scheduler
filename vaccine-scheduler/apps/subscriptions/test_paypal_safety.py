@@ -212,17 +212,22 @@ class PayPalRefundSafetyTests(TestCase):
         self.transactions = {'transactions': [{'id': 'SALE-TEST', 'status': 'COMPLETED',
             'amount_with_breakdown': {'gross_amount': {'value': '19.99', 'currency_code': 'USD'}}}]}
 
+    @patch('apps.subscriptions.paypal.get_subscription_details', return_value={'status': 'ACTIVE'})
+    @patch('apps.subscriptions.paypal.cancel_subscription')
     @patch('apps.subscriptions.paypal.refund_capture')
     @patch('apps.subscriptions.paypal.refund_sale', side_effect=TimeoutError)
     @patch('apps.subscriptions.paypal.get_subscription_transactions')
-    def test_timeout_never_falls_back_to_capture_or_second_sale(self, transactions, sale, capture):
-        from apps.subscriptions.refunds import cancel_subscription, CancellationBlocked
+    def test_timeout_never_falls_back_to_capture_or_second_sale(self, transactions, sale, capture, cancel, details):
+        from apps.subscriptions.refunds import cancel_subscription
         transactions.return_value = self.transactions
-        for _ in range(2):
-            with self.assertRaises(CancellationBlocked):
-                cancel_subscription(self.user.pk, 'test')
+        sub, changed = cancel_subscription(self.user.pk, 'test')
+        self.assertTrue(changed)
+        self.assertEqual(sub.status, 'cancelled')
+        self.assertEqual(sub.refund_status, 'needs_review')
+        self.assertFalse(cancel_subscription(self.user.pk, 'test')[1])
         sale.assert_called_once()
         capture.assert_not_called()
+        cancel.assert_called_once()
         self.sub.refresh_from_db()
         self.assertIsNone(self.sub.refunded_at)
 
@@ -246,11 +251,18 @@ class PayPalRefundSafetyTests(TestCase):
         self.assertEqual(sub.status, 'cancelled')
         sale.assert_called_once()
 
+    @patch('apps.subscriptions.paypal.get_subscription_details', return_value={'status': 'ACTIVE'})
+    @patch('apps.subscriptions.paypal.cancel_subscription')
     @patch('apps.subscriptions.paypal.refund_sale')
     @patch('apps.subscriptions.paypal.get_subscription_transactions')
-    def test_missing_amount_does_not_trigger_refund(self, transactions, sale):
-        from apps.subscriptions.refunds import cancel_subscription, CancellationBlocked
+    def test_missing_amount_does_not_trigger_refund_but_stops_billing(self, transactions, sale, cancel, details):
+        from apps.subscriptions.refunds import cancel_subscription
+        from apps.subscriptions.models import SubscriptionRefundAttempt
         transactions.return_value = {'transactions': [{'id': 'SALE-TEST', 'status': 'COMPLETED'}]}
-        with self.assertRaises(CancellationBlocked):
-            cancel_subscription(self.user.pk, 'test')
+        sub, changed = cancel_subscription(self.user.pk, 'test')
+        self.assertTrue(changed)
+        self.assertEqual(sub.status, 'cancelled')
+        self.assertEqual(sub.refund_status, 'needs_review')
+        self.assertIsNone(SubscriptionRefundAttempt.objects.get().expected_amount)
         sale.assert_not_called()
+        cancel.assert_called_once()

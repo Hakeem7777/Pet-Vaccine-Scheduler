@@ -552,6 +552,7 @@ class CancelSubscriptionView(APIView):
                     username=request.user.username,
                     refunded=refunded,
                     refund_amount=str(refund_amount) if refund_amount else None,
+                    refund_status=sub.refund_status,
                 )
         except Exception:
             logger.warning("Failed to send cancellation emails for user %s", request.user.pk)

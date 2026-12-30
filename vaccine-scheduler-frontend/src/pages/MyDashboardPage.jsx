@@ -351,6 +351,14 @@ function MyDashboardPage() {
         <div className="my-dashboard__section-header">
           <h3 className="my-dashboard__section-title">Subscription</h3>
         </div>
+        {subMsg && (
+          <p role="status" className={`profile-msg profile-msg--${subMsg.type}`} style={{ marginTop: '1rem' }}>{subMsg.text}</p>
+        )}
+        {!isPaid && !subMsg && ['pending', 'needs_review'].includes(subscription?.refund_status) && (
+          <p role="status" className="profile-msg" style={{ marginTop: '1rem' }}>
+            Your refund is not yet confirmed. Contact <a href="mailto:support@petvaxcalendar.com">support@petvaxcalendar.com</a> for an update.
+          </p>
+        )}
         {isPaid ? (
           <div className="my-dashboard__subscription">
             <div className="my-dashboard__profile-grid">
@@ -387,10 +395,6 @@ function MyDashboardPage() {
                 </span>
               </div>
             </div>
-
-            {subMsg && (
-              <p className={`profile-msg profile-msg--${subMsg.type}`} style={{ marginTop: '1rem' }}>{subMsg.text}</p>
-            )}
 
             <div className="my-dashboard__subscription-actions">
               {subscriptionPlan === 'plan_unlock' && (
@@ -436,11 +440,11 @@ function MyDashboardPage() {
             {subscription?.payment_provider !== 'promo' && (
               subscription?.is_refund_eligible ? (
                 <p className="cancel-modal__refund cancel-modal__refund--eligible">
-                  You subscribed less than 2 days ago. You will receive a full refund of $19.99.
+                  You are within the 2-day refund window. We will request a full refund of your verified payment.
                 </p>
               ) : (
                 <p className="cancel-modal__refund cancel-modal__refund--ineligible">
-                  Your subscription is past the 2-day refund window. No refund will be issued.
+                  If you are outside the 2-day refund window, no new refund will be requested.
                 </p>
               )
             )}
@@ -452,12 +456,15 @@ function MyDashboardPage() {
                 setSubMsg(null);
                 try {
                   const result = await subscriptionsApi.cancelSubscription(cancelReason || 'No reason provided');
-                  await refreshUser();
                   setShowCancelModal(false);
                   const refundMsg = result?.refunded
-                    ? `Your subscription has been cancelled and a refund of $${result.refund_amount} has been issued.`
-                    : 'Your subscription has been cancelled.';
+                    ? `Your subscription has been cancelled and a refund of ${result.refund_amount} has been issued.`
+                    : ['pending', 'needs_review'].includes(result?.refund_status)
+                      ? 'Your subscription has been cancelled. Your refund is not yet confirmed. Contact support@petvaxcalendar.com for an update.'
+                      : 'Your subscription has been cancelled.';
                   setSubMsg({ type: 'success', text: refundMsg });
+                  // A profile-refresh outage must not turn confirmed cancellation into an error.
+                  await refreshUser().catch(() => {});
                 } catch {
                   setSubMsg({ type: 'error', text: 'Failed to cancel subscription. Please try again.' });
                 } finally {

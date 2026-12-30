@@ -105,6 +105,23 @@ class Subscription(models.Model):
         return self.is_active
 
     @property
+    def refund_status(self):
+        """Public refund state for the current provider subscription only."""
+        if self.refunded_at:
+            return 'succeeded'
+        provider_id = {'stripe': self.stripe_subscription_id,
+                       'paypal': self.paypal_subscription_id}.get(self.payment_provider)
+        if not provider_id:
+            return 'not_requested'
+        state = SubscriptionRefundAttempt.objects.filter(
+            user_id=self.user_id, provider=self.payment_provider,
+            provider_subscription_id=provider_id,
+        ).values_list('status', flat=True).first()
+        if state == 'pending':
+            return 'pending'
+        return 'needs_review' if state else 'not_requested'
+
+    @property
     def is_refund_eligible(self):
         """Eligible for full refund if within 2 days of creation and paid provider."""
         if self.payment_provider == 'promo':
@@ -233,7 +250,7 @@ class SubscriptionRefundAttempt(models.Model):
     provider_subscription_id = models.CharField(max_length=255)
     target_kind = models.CharField(max_length=20)
     target_id = models.CharField(max_length=255)
-    expected_amount = models.DecimalField(max_digits=7, decimal_places=2)
+    expected_amount = models.DecimalField(max_digits=7, decimal_places=2, null=True, blank=True)
     request_key = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     provider_refund_id = models.CharField(max_length=255, blank=True)
     status = models.CharField(max_length=20, default='submitted')

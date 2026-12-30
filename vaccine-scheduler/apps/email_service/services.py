@@ -1289,6 +1289,7 @@ PetVaxCalendar Admin Notification
         username: str,
         refunded: bool = False,
         refund_amount: str = None,
+        refund_status: str = 'not_requested',
     ) -> dict:
         """Send cancellation confirmation email to the user."""
         display_name = username or to_email
@@ -1303,6 +1304,15 @@ PetVaxCalendar Admin Notification
                         <td style="padding: 12px 20px; border-bottom: 1px solid #e2e8f0; font-size: 14px; font-weight: 600; color: #2AB57F;">{refund_amount}</td>
                     </tr>"""
             refund_plain = f"\nRefund: {refund_amount}"
+        elif refund_status in ('pending', 'needs_review'):
+            refund_message = ('Your refund is not yet confirmed. Cancellation is complete; '
+                              'contact support for a refund status update.')
+            refund_row = f"""
+                    <tr>
+                        <td style="padding: 12px 20px; color: #5f6b76;">Refund</td>
+                        <td style="padding: 12px 20px; color: #333f48;">{refund_message}</td>
+                    </tr>"""
+            refund_plain = f"\nRefund: {refund_message}"
 
         html_content = f"""
 <!DOCTYPE html>

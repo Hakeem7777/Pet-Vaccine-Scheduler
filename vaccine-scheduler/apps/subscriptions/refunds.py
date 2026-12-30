@@ -72,7 +72,11 @@ def _reserve(user_id):
                 raise ValueError("Invalid payment identifier")
         except Exception:
             logger.warning("Unable to identify refund payment for user %s", user_id)
-            raise CancellationBlocked("The original payment could not be verified. Please contact support.")
+            # Preserve the eligible request for support without inventing a payment amount.
+            attempt = SubscriptionRefundAttempt.objects.create(
+                user_id=user_id, provider=provider, provider_subscription_id=provider_id,
+                target_kind='', target_id='', expected_amount=None, status='needs_review')
+            return (provider, provider_id), attempt, False
         attempt = SubscriptionRefundAttempt.objects.create(
             user_id=user_id, provider=provider, provider_subscription_id=provider_id,
             target_kind=kind, target_id=target, expected_amount=amount)
@@ -142,9 +146,11 @@ def _record_refund(user_id, identity, attempt, may_submit):
 
 def cancel_subscription(user_id, reason):
     identity, attempt, may_submit = _reserve(user_id)
-    if not _record_refund(user_id, identity, attempt, may_submit):
-        raise CancellationBlocked("Refund is not confirmed. You may retry to check its status, or contact support.")
-    # Refund is already committed, even if the provider cancellation fails.
+    # A refund that is pending or requires review must not prevent stopping billing.
+    # The durable claim remains available to support, and only verified success is
+    # recorded on the subscription. Retrying will never resubmit an unknown refund.
+    _record_refund(user_id, identity, attempt, may_submit)
+    # Any confirmed refund is already committed, even if cancellation fails.
     with transaction.atomic():
         sub = _locked_subscription(user_id)
         if _identity(sub) != identity:
