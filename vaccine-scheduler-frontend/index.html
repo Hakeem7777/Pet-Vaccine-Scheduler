@@ -13,6 +13,7 @@
            /^G-[A-Z0-9]+$/.test(testId) && testId !== productionId ? testId : null);
         if (!id) return;
         window.pvcAnalyticsEnabled = true;
+        window.pvcAnalyticsMeasurementId = id;
         window.dataLayer = window.dataLayer || [];
         window.gtag = function () { window.dataLayer.push(arguments); };
         window.gtag('js', new Date());

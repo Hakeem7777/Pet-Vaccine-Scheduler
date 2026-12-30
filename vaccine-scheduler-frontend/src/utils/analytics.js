@@ -88,8 +88,15 @@ export function trackEvent(eventName, params = {}) {
   }
 
   const productionHosts = ['petvaxcalendar.com', 'www.petvaxcalendar.com', 'app.petvaxcalendar.com'];
-  if (!productionHosts.includes(window.location.hostname) &&
-      !(window.location.hostname === 'petvaxcalendar-staging.onrender.com' && window.pvcAnalyticsEnabled === true)) return false;
+  const isProduction = productionHosts.includes(window.location.hostname);
+  const isStaging = window.location.hostname === 'petvaxcalendar-staging.onrender.com';
+  const stagingId = window.pvcAnalyticsMeasurementId;
+  if (!isProduction && !(isStaging && window.pvcAnalyticsEnabled === true &&
+      typeof stagingId === 'string' && /^G-[A-Z0-9]+$/.test(stagingId) &&
+      stagingId !== 'G-QRPJVWGW1T')) return false;
+  // A Stripe sandbox session must never count as production revenue.
+  if (isProduction && eventName === 'purchase' &&
+      typeof params.transaction_id === 'string' && params.transaction_id.startsWith('cs_test_')) return false;
 
   const payload = compactParams({
     ...getMarketingAttribution(),
@@ -98,12 +105,12 @@ export function trackEvent(eventName, params = {}) {
 
   try {
     if (typeof window.gtag === 'function') {
-      window.gtag('event', eventName, payload);
+      window.gtag('event', eventName, isStaging ? { ...payload, send_to: stagingId } : payload);
       return true;
     }
 
     if (
-      window.zaraz &&
+      isProduction && window.zaraz &&
       typeof window.zaraz.track === 'function'
     ) {
       window.zaraz.track(eventName, payload);

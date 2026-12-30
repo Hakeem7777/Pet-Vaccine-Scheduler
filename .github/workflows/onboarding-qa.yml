@@ -25,7 +25,7 @@ jobs:
           cache: npm
           cache-dependency-path: vaccine-scheduler-frontend/package-lock.json
       - run: npm ci
-      - run: node --test tests/breedImageUtils.test.js
+      - run: node --test tests/*.test.js
       - run: npm run build
 
   backend:
