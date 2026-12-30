@@ -116,3 +116,20 @@ tmpclaude-*
 tmpclaude-*-cwd
 tmpclaude*
 *claude*
+
+# Secret files and local database exports (never ship/commit these).
+**/.env
+**/.env.*
+**/*.env
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/.ssh
+**/.aws
+**/*.sqlite3
+**/*.db
+**/*.dump
+**/*.sql.gz
+**/*.backup
+!**/.env.example

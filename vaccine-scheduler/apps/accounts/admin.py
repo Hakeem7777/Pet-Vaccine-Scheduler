@@ -36,7 +36,15 @@ class PendingRegistrationAdmin(admin.ModelAdmin):
     list_display = ['email', 'username', 'otp_expires_at', 'created_at']
     list_filter = ['created_at']
     search_fields = ['email', 'username']
-    readonly_fields = ['password_hash', 'otp']
+    # Credentials and verification codes must not be exposed in admin forms.
+    exclude = ['password_hash', 'otp']
+    readonly_fields = ['email', 'username', 'otp_expires_at', 'created_at']
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(AuditLog)

@@ -2,6 +2,7 @@
 import os
 from django.core.exceptions import ImproperlyConfigured
 from .production import *  # noqa: F401,F403
+from config.staging_safety import validate_staging_origins
 
 if os.getenv('PVC_STAGING_CONFIRM_ISOLATED') != 'yes':
     raise ImproperlyConfigured('Confirm the staging database and credentials are isolated first.')
@@ -20,12 +21,15 @@ if not os.getenv('ALLOWED_HOSTS') or not os.getenv('FRONTEND_URL'):
 # Django accepts requests from its own origin without a trusted-origin entry.
 if not os.getenv('CSRF_TRUSTED_ORIGINS', '').strip():
     CSRF_TRUSTED_ORIGINS = []
+validate_staging_origins(ALLOWED_HOSTS, FRONTEND_URL, CSRF_TRUSTED_ORIGINS, CORS_ALLOWED_ORIGINS)
 MIDDLEWARE.insert(1, 'config.staging_middleware.NoIndexMiddleware')
 
 # Access gate is required before enabling outbound email.
 _access_user = os.getenv('PVC_STAGING_ACCESS_USER', '')
 _access_password = os.getenv('PVC_STAGING_ACCESS_PASSWORD', '')
-if _access_user or _access_password or os.getenv('RESEND_API_KEY') or os.getenv('STRIPE_SECRET_KEY'):
+if (_access_user or _access_password or os.getenv('RESEND_API_KEY')
+        or os.getenv('STRIPE_SECRET_KEY') or os.getenv('PAYPAL_CLIENT_ID')
+        or os.getenv('PAYPAL_CLIENT_SECRET') or os.getenv('PAYPAL_WEBHOOK_ID')):
     if not _access_user or ':' in _access_user or len(_access_password) < 24:
         raise ImproperlyConfigured('Set staging access username and a unique password of at least 24 characters.')
     # Keep security/HTTPS and no-index headers outside the access gate.

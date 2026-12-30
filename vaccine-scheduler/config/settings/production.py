@@ -19,6 +19,11 @@ SECRET_KEY = _secret_key
 
 DEBUG = False
 
+# Keep verbose application diagnostics out of deployed logs.
+from copy import deepcopy
+LOGGING = deepcopy(LOGGING)
+LOGGING['loggers']['apps']['level'] = 'INFO'
+
 # Security settings
 SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = 'DENY'

@@ -91,4 +91,4 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
 # Run migrations and start server
 CMD python manage.py migrate --noinput && \
     (python manage.py load_vaccines || true) && \
-    gunicorn --bind 0.0.0.0:${PORT:-8000} --workers ${GUNICORN_WORKERS:-2} --timeout ${GUNICORN_TIMEOUT:-120} --access-logfile - --error-logfile - config.wsgi:application
+    gunicorn --bind 0.0.0.0:${PORT:-8000} --workers ${GUNICORN_WORKERS:-2} --timeout ${GUNICORN_TIMEOUT:-120} --access-logfile - --access-logformat '%(m)s %(U)s %(s)s %(D)sus' --error-logfile - config.wsgi:application

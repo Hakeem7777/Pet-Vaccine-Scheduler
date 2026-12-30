@@ -63,20 +63,21 @@ class SecurityBlockMiddleware:
             return self.get_response(request)
 
         if self.BLOCKED_PATH_PATTERN.search(path):
-            self._log_blocked(request, path)
+            self._log_blocked(request, 'blocked_path')
             raise Http404()
 
         query = request.META.get('QUERY_STRING', '')
         if query and self.BLOCKED_QUERY_PATTERN.search(query):
-            self._log_blocked(request, f"{path}?{query}")
+            self._log_blocked(request, 'blocked_query')
             raise Http404()
 
         return self.get_response(request)
 
-    def _log_blocked(self, request, path):
+    def _log_blocked(self, request, reason):
+        # Never retain raw URLs, query parameters or arbitrary user-agent data
+        # in probe logs. The reason is a fixed application-defined value.
         ip = self._get_ip(request)
-        ua = request.META.get('HTTP_USER_AGENT', '')[:200]
-        logger.warning("BLOCKED path=%s ip=%s ua=%s", path, ip, ua)
+        logger.warning("BLOCKED reason=%s method=%s", reason, request.method)
 
         try:
             from apps.accounts.audit import AuditLog
@@ -84,9 +85,9 @@ class SecurityBlockMiddleware:
                 user=None,
                 action='blocked_path',
                 ip_address=ip,
-                user_agent=ua[:500],
+                user_agent='',
                 details={
-                    'path': path[:500],
+                    'reason': reason,
                     'method': request.method,
                 },
             )
