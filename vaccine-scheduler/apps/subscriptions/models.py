@@ -224,3 +224,23 @@ class PayPalCheckoutAttempt(models.Model):
             models.UniqueConstraint(fields=['user'], condition=models.Q(retired_at__isnull=True),
                                     name='one_open_paypal_attempt_per_user'),
         ]
+
+
+class SubscriptionRefundAttempt(models.Model):
+    """Durable refund claim: never submit a second refund on an uncertain result."""
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    provider = models.CharField(max_length=20)
+    provider_subscription_id = models.CharField(max_length=255)
+    target_kind = models.CharField(max_length=20)
+    target_id = models.CharField(max_length=255)
+    expected_amount = models.DecimalField(max_digits=7, decimal_places=2)
+    request_key = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    provider_refund_id = models.CharField(max_length=255, blank=True)
+    status = models.CharField(max_length=20, default='submitted')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['provider', 'provider_subscription_id'],
+                                    name='one_refund_per_provider_subscription'),
+        ]

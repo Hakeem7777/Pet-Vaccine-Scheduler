@@ -520,136 +520,26 @@ class RedeemPromoCodeView(APIView):
 
 
 class CancelSubscriptionView(APIView):
-    """Cancel the current user's Pro Care subscription."""
+    """Cancel the current user's subscription without repeating a refund."""
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
+        from .refunds import cancel_subscription, CancellationBlocked
+        reason = request.data.get('reason') or 'Cancelled by user'
+        if not isinstance(reason, str) or len(reason) > 128:
+            return Response({'error': 'Invalid cancellation reason.'}, status=400)
         try:
-            sub = request.user.subscription
+            sub, changed = cancel_subscription(request.user.pk, reason)
         except Subscription.DoesNotExist:
-            return Response(
-                {'error': 'No active subscription found.'},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        if not sub.is_active:
-            return Response(
-                {'error': 'Subscription is not active.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        reason = request.data.get('reason', 'Cancelled by user')
-        refunded = False
-        refund_amount = None
-
-        # Save provider IDs locally before any API calls (webhook may clear them)
-        paypal_sub_id = sub.paypal_subscription_id
-        stripe_sub_id = sub.stripe_subscription_id
-
-        logger.info(
-            "Cancel request for %s: paypal_id=%s, stripe_id=%s, provider=%s, "
-            "is_refund_eligible=%s, created_at=%s, status=%s",
-            request.user.email, paypal_sub_id, stripe_sub_id,
-            sub.payment_provider, sub.is_refund_eligible, sub.created_at, sub.status,
-        )
-
-        # Process refund if eligible (within 2-day window)
-        if sub.is_refund_eligible:
-            if paypal_sub_id:
-                try:
-                    # Find the captured/sale payment to refund
-                    # Use a wide time range — payment may predate created_at
-                    txns = paypal.get_subscription_transactions(
-                        paypal_sub_id,
-                        sub.created_at - timedelta(days=3),
-                        timezone.now() + timedelta(hours=1),
-                    )
-                    transactions = txns.get('transactions', [])
-                    logger.info("PayPal transactions for %s: %s", paypal_sub_id, transactions)
-
-                    txn_id = None
-                    txn_amount = None
-                    for txn in transactions:
-                        if txn.get('status') == 'COMPLETED':
-                            txn_id = txn.get('id')
-                            # Extract amount from transaction
-                            amount_info = txn.get('amount_with_breakdown', {})
-                            gross = amount_info.get('gross_amount', {})
-                            txn_amount = gross.get('value')
-                            break
-
-                    if txn_id:
-                        # Try v1 sale refund first (PayPal Subscriptions use sale resources)
-                        try:
-                            refund_result = paypal.refund_sale(txn_id)
-                            logger.info("PayPal sale refund result: %s", refund_result)
-                        except Exception:
-                            logger.info("v1 sale refund failed for %s, trying v2 capture refund", txn_id)
-                            refund_result = paypal.refund_capture(txn_id)
-                            logger.info("PayPal capture refund result: %s", refund_result)
-
-                        actual_amount = float(txn_amount) if txn_amount else 19.99
-                        sub.refunded_at = timezone.now()
-                        sub.refund_amount = actual_amount
-                        sub.refund_id = refund_result.get('id', '')
-                        refunded = True
-                        refund_amount = actual_amount
-                    else:
-                        logger.warning("No COMPLETED transactions found for PayPal sub %s", paypal_sub_id)
-                except Exception:
-                    logger.exception("Failed to refund PayPal subscription %s", paypal_sub_id)
-                    return Response(
-                        {'error': 'Could not process refund. Please try again or contact support.'},
-                        status=status.HTTP_502_BAD_GATEWAY,
-                    )
-            elif stripe_sub_id:
-                try:
-                    refund_result = stripe_client.refund_subscription(stripe_sub_id)
-                    sub.refunded_at = timezone.now()
-                    sub.refund_amount = refund_result.amount / 100  # Stripe amounts are in cents
-                    sub.refund_id = refund_result.id
-                    refunded = True
-                    refund_amount = float(sub.refund_amount)
-                except Exception:
-                    logger.exception("Failed to refund Stripe subscription %s", stripe_sub_id)
-                    return Response(
-                        {'error': 'Could not process refund. Please try again or contact support.'},
-                        status=status.HTTP_502_BAD_GATEWAY,
-                    )
-
-        # Cancel on the payment provider
-        if paypal_sub_id:
-            try:
-                paypal.cancel_subscription(paypal_sub_id, reason)
-            except Exception:
-                logger.exception("Failed to cancel PayPal subscription %s", paypal_sub_id)
-                return Response(
-                    {'error': 'Could not cancel subscription with PayPal.'},
-                    status=status.HTTP_502_BAD_GATEWAY,
-                )
-        elif stripe_sub_id:
-            try:
-                stripe_client.cancel_subscription(stripe_sub_id)
-            except Exception:
-                logger.exception("Failed to cancel Stripe subscription %s", stripe_sub_id)
-                return Response(
-                    {'error': 'Could not cancel subscription with Stripe.'},
-                    status=status.HTTP_502_BAD_GATEWAY,
-                )
-
-        # Downgrade to free
-        sub.status = 'cancelled'
-        sub.cancelled_at = timezone.now()
-        # Retain provider IDs to recognize delayed checkout callbacks.
-        # Retain Stripe ID to recognize delayed checkout callbacks.
-        update_fields = ['status', 'cancelled_at', 'paypal_subscription_id', 'updated_at']
-        if refunded:
-            update_fields += ['refunded_at', 'refund_amount', 'refund_id']
-        sub.save(update_fields=update_fields)
+            return Response({'error': 'No active subscription found.'}, status=404)
+        except CancellationBlocked as exc:
+            return Response({'error': str(exc)}, status=409)
+        refunded = sub.refunded_at is not None
+        refund_amount = float(sub.refund_amount) if sub.refund_amount is not None else None
 
         # Send email notifications (non-blocking)
         try:
-            if os.environ.get('RESEND_API_KEY'):
+            if changed and os.environ.get('RESEND_API_KEY'):
                 from apps.email_service.services import EmailService
                 email_service = EmailService()
                 email_service.send_cancellation_notification(
@@ -664,11 +554,15 @@ class CancelSubscriptionView(APIView):
                     refund_amount=str(refund_amount) if refund_amount else None,
                 )
         except Exception:
-            logger.warning("Failed to send cancellation emails for user %s", request.user.email)
+            logger.warning("Failed to send cancellation emails for user %s", request.user.pk)
 
         # Sync plan change to Brevo (non-blocking)
         from apps.brevo.services import sync_plan_change
-        sync_plan_change(request.user, "Free")
+        if changed:
+            try:
+                sync_plan_change(request.user, "Free")
+            except Exception:
+                logger.warning("Failed to sync cancellation for user %s", request.user.pk)
 
         data = SubscriptionSerializer(sub).data
         data['refunded'] = refunded

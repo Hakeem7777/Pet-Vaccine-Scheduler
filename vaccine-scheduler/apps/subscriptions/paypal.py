@@ -129,10 +129,21 @@ def refund_capture(capture_id, amount=None, currency='USD'):
     return response.json()
 
 
-def refund_sale(sale_id):
+def refund_sale(sale_id, amount=None, request_key=None):
     """Refund a PayPal sale (v1 Payments API — used by Subscriptions billing)."""
     url = f"{_get_base_url()}/v1/payments/sale/{sale_id}/refund"
-    response = requests.post(url, headers=_auth_headers(), json={}, timeout=30)
+    headers = _auth_headers()
+    if request_key:
+        headers['PayPal-Request-Id'] = str(request_key)
+    body = {'amount': {'total': str(amount), 'currency': 'USD'}} if amount is not None else {}
+    response = requests.post(url, headers=headers, json=body, timeout=30)
+    response.raise_for_status()
+    return response.json()
+
+
+def retrieve_sale_refund(refund_id):
+    response = requests.get(f"{_get_base_url()}/v1/payments/refund/{refund_id}",
+                            headers=_auth_headers(), timeout=30)
     response.raise_for_status()
     return response.json()
 

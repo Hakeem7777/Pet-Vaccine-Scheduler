@@ -58,28 +58,32 @@ def cancel_subscription(stripe_subscription_id):
     return True
 
 
-def refund_subscription(stripe_subscription_id):
-    """Refund the latest invoice payment for a Stripe subscription."""
-    invoices = stripe.Invoice.list(subscription=stripe_subscription_id, limit=1)
-    if not invoices.data:
-        raise ValueError("No invoices found for subscription")
+def refund_target(subscription_id):
+    """Only an unambiguous, paid USD invoice is eligible for automatic refund."""
+    invoices = stripe.Invoice.list(subscription=subscription_id, status='paid', limit=2)
+    if len(invoices.data) != 1 or invoices.has_more:
+        raise ValueError("Expected exactly one paid invoice")
     invoice = invoices.data[0]
-    # Stripe API 2025-03-31 removed invoice.payment_intent and invoice.charge.
-    # Use StripeClient.invoice_payments.list() to get the payment intent.
-    invoice_payments = _client.invoice_payments.list(params={
-        'invoice': invoice.id,
-        'status': 'paid',
-    })
-    if not invoice_payments.data:
-        raise ValueError("No payments found on invoice")
-    payment = invoice_payments.data[0].payment
-    if payment.type == 'payment_intent':
-        refund = _client.refunds.create(params={'payment_intent': payment.payment_intent}, options={'idempotency_key': f'pvc-refund-{payment.payment_intent}'})
-    elif payment.type == 'charge':
-        refund = _client.refunds.create(params={'charge': payment.charge}, options={'idempotency_key': f'pvc-refund-{payment.charge}'})
-    else:
-        raise ValueError(f"Unknown payment type: {payment.type}")
-    return refund
+    if invoice.currency != 'usd' or type(invoice.amount_paid) is not int or invoice.amount_paid <= 0:
+        raise ValueError("Invalid paid invoice amount")
+    payments = _client.invoice_payments.list(params={'invoice': invoice.id, 'status': 'paid', 'limit': 2})
+    if len(payments.data) != 1 or payments.has_more or payments.data[0].amount_paid != invoice.amount_paid:
+        raise ValueError("Expected one payment matching the invoice")
+    payment = payments.data[0].payment
+    if payment.type not in ('payment_intent', 'charge'):
+        raise ValueError("Unsupported payment type")
+    return payment.type, getattr(payment, payment.type), invoice.amount_paid
+
+
+def submit_refund(kind, target, cents, request_key):
+    return _client.refunds.create(
+        params={kind: target, 'amount': cents},
+        options={'idempotency_key': f'pvc-refund-{request_key}'},
+    ).to_dict()
+
+
+def retrieve_refund(refund_id):
+    return stripe.Refund.retrieve(refund_id).to_dict()
 
 
 def construct_webhook_event(payload, sig_header):

@@ -297,3 +297,78 @@ class StripeSafetyTests(TestCase):
                  'data': {'object': {**self.session, 'id': 'cs_test_retired'}}}
         self.assertEqual(self.send_event(event).status_code, 200)
         activate.assert_not_called()
+
+
+class RefundSafetyTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username='refund-test', email='refund@example.test', password='Test-only123!')
+        self.sub = Subscription.objects.create(user=self.user, plan='pro', billing_cycle='monthly',
+            payment_provider='stripe', status='active', stripe_subscription_id='sub_refund')
+        self.refund = {'id': 're_test', 'status': 'succeeded', 'amount': 1999,
+                       'currency': 'usd', 'payment_intent': 'pi_test'}
+
+    @patch('apps.subscriptions.stripe_client.retrieve_subscription_status', return_value='active')
+    @patch('apps.subscriptions.stripe_client.cancel_subscription')
+    @patch('apps.subscriptions.stripe_client.submit_refund')
+    @patch('apps.subscriptions.stripe_client.refund_target', return_value=('payment_intent', 'pi_test', 1999))
+    def test_refund_saved_before_failed_cancellation_and_not_repeated(self, target, refund, cancel, provider_status):
+        from apps.subscriptions.refunds import cancel_subscription, CancellationBlocked
+        refund.return_value = self.refund
+        cancel.side_effect = RuntimeError('provider unavailable')
+        with self.assertRaises(CancellationBlocked):
+            cancel_subscription(self.user.pk, 'test')
+        self.sub.refresh_from_db()
+        self.assertEqual(self.sub.refund_id, 're_test')
+        self.assertEqual(self.sub.status, 'active')
+        cancel.side_effect = None
+        sub, changed = cancel_subscription(self.user.pk, 'test')
+        self.assertTrue(changed)
+        self.assertEqual(sub.status, 'cancelled')
+        self.assertEqual(refund.call_count, 1)
+        self.assertFalse(cancel_subscription(self.user.pk, 'test')[1])
+        self.assertEqual(cancel.call_count, 2)
+
+    @patch('apps.subscriptions.stripe_client.cancel_subscription')
+    @patch('apps.subscriptions.stripe_client.submit_refund', side_effect=TimeoutError)
+    @patch('apps.subscriptions.stripe_client.refund_target', return_value=('payment_intent', 'pi_test', 1999))
+    def test_ambiguous_refund_never_resubmits(self, target, refund, cancel):
+        from apps.subscriptions.refunds import cancel_subscription, CancellationBlocked
+        from apps.subscriptions.models import SubscriptionRefundAttempt
+        for _ in range(2):
+            with self.assertRaises(CancellationBlocked):
+                cancel_subscription(self.user.pk, 'test')
+        self.assertEqual(refund.call_count, 1)
+        cancel.assert_not_called()
+        self.assertEqual(SubscriptionRefundAttempt.objects.get().status, 'needs_review')
+        self.sub.refresh_from_db()
+        self.assertIsNone(self.sub.refunded_at)
+
+    @patch('apps.subscriptions.stripe_client.retrieve_subscription_status', return_value='active')
+    @patch('apps.subscriptions.stripe_client.cancel_subscription')
+    @patch('apps.subscriptions.stripe_client.retrieve_refund')
+    @patch('apps.subscriptions.stripe_client.submit_refund')
+    @patch('apps.subscriptions.stripe_client.refund_target', return_value=('payment_intent', 'pi_test', 1999))
+    def test_pending_refund_retrieved_then_confirmed(self, target, refund, retrieve, cancel, provider_status):
+        from apps.subscriptions.refunds import cancel_subscription, CancellationBlocked
+        refund.return_value = dict(self.refund, status='pending')
+        with self.assertRaises(CancellationBlocked):
+            cancel_subscription(self.user.pk, 'test')
+        self.sub.refresh_from_db()
+        self.assertIsNone(self.sub.refunded_at)
+        retrieve.return_value = self.refund
+        sub, _ = cancel_subscription(self.user.pk, 'test')
+        self.assertEqual(sub.refund_id, 're_test')
+        refund.assert_called_once()
+        retrieve.assert_called_once_with('re_test')
+        cancel.assert_called_once()
+
+    @patch('apps.subscriptions.stripe_client.submit_refund')
+    @patch('apps.subscriptions.stripe_client.refund_target', return_value=('payment_intent', 'pi_test', 1999))
+    def test_mismatched_refund_amount_not_confirmed(self, target, refund):
+        from apps.subscriptions.refunds import cancel_subscription, CancellationBlocked
+        refund.return_value = dict(self.refund, amount=100)
+        with self.assertRaises(CancellationBlocked):
+            cancel_subscription(self.user.pk, 'test')
+        self.sub.refresh_from_db()
+        self.assertIsNone(self.sub.refunded_at)
