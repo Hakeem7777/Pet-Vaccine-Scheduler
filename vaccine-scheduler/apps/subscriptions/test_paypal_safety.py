@@ -3,7 +3,9 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings, RequestFactory
 from django.http import HttpResponse
 from rest_framework.test import APIClient
-from apps.subscriptions.models import Subscription, PayPalWebhookEvent
+from apps.subscriptions.models import Subscription, PayPalWebhookEvent, PayPalCheckoutAttempt, StripeCheckoutAttempt
+from apps.subscriptions.checkout import create_or_recover_paypal_checkout, create_or_recover_checkout, CheckoutBlocked
+from types import SimpleNamespace
 from config.staging_middleware import StagingAccessMiddleware
 
 @override_settings(PAYPAL_PRO_MONTHLY_PLAN_ID='P-TEST', PAYPAL_MODE='sandbox', PAYPAL_WEBHOOK_ID='test-webhook')
@@ -15,6 +17,7 @@ class PayPalSafetyTests(TestCase):
         self.details = {'id': 'I-TEST123', 'status': 'ACTIVE', 'plan_id': 'P-TEST',
                         'custom_id': str(self.user.pk), 'subscriber': {'email_address': self.user.email},
                         'billing_info': {'last_payment': {'time': '2026-12-29T00:00:00Z', 'amount': {'currency_code': 'USD', 'value': '19.99'}}, 'next_billing_time': '2099-01-29T00:00:00Z'}}
+        self.attempt = PayPalCheckoutAttempt.objects.create(user=self.user, subscription_id='I-TEST123', approval_url='https://www.sandbox.paypal.com/webapps/billing/subscriptions?ba_token=test')
         self.event = {'id': 'WH-TEST', 'event_type': 'PAYMENT.SALE.COMPLETED',
                       'resource': {'id': 'SALE-TEST', 'billing_agreement_id': 'I-TEST123'}}
 
@@ -90,3 +93,111 @@ class PayPalSafetyTests(TestCase):
         self.assertEqual(gate(factory.post(path, **headers)).status_code, 200)
         self.assertEqual(gate(factory.get(path, **headers)).status_code, 401)
         self.assertEqual(gate(factory.post('/api/auth/login/', **headers)).status_code, 401)
+
+    def paypal_checkout(self):
+        return create_or_recover_paypal_checkout(self.user, 'P-TEST',
+            'https://example.test/pricing?paypal_return=1', 'https://example.test/pricing?paypal_cancelled=1')
+
+    @patch('apps.subscriptions.paypal.get_subscription_details')
+    @patch('apps.subscriptions.paypal.create_subscription_for_attempt')
+    def test_paypal_approval_reuses_existing_backend_attempt(self, create, details):
+        self.details['status'] = 'APPROVAL_PENDING'
+        details.return_value = self.details
+        result = self.paypal_checkout()
+        self.assertEqual(result['subscription_id'], 'I-TEST123')
+        self.assertEqual(result['checkout_url'], self.attempt.approval_url)
+        self.assertEqual(self.paypal_checkout(), result)
+        create.assert_not_called()
+
+    @patch('apps.subscriptions.paypal.get_subscription_details')
+    @patch('apps.subscriptions.stripe_client.create_checkout_session_for_attempt')
+    def test_open_paypal_blocks_card_checkout(self, stripe_create, get_details):
+        self.details['status'] = 'APPROVAL_PENDING'
+        get_details.return_value = self.details
+        with self.assertRaises(CheckoutBlocked):
+            create_or_recover_checkout(self.user, 'price_test', 'https://example.test/success', 'https://example.test/pricing')
+        stripe_create.assert_not_called()
+        self.assertFalse(StripeCheckoutAttempt.objects.exists())
+
+    @patch('apps.subscriptions.paypal.create_subscription_for_attempt')
+    def test_unknown_card_attempt_blocks_paypal(self, create):
+        self.attempt.delete()
+        StripeCheckoutAttempt.objects.create(user=self.user)
+        with self.assertRaises(CheckoutBlocked):
+            self.paypal_checkout()
+        create.assert_not_called()
+
+    @patch('apps.subscriptions.paypal.get_subscription_details')
+    @patch('apps.subscriptions.paypal.create_subscription_for_attempt')
+    @patch('apps.subscriptions.stripe_client.expire_checkout_session')
+    @patch('apps.subscriptions.stripe_client.retrieve_checkout_session')
+    def test_switch_to_paypal_expires_unpaid_card_before_creating(self, stripe_get, expire, create, details):
+        self.attempt.delete()
+        attempt = StripeCheckoutAttempt.objects.create(user=self.user, session_id='cs_test_open')
+        metadata = {'user_id': str(self.user.pk), 'checkout_attempt': str(attempt.request_key)}
+        stripe_get.side_effect = [
+            SimpleNamespace(id=attempt.session_id, status='open', payment_status='unpaid', metadata=metadata),
+            SimpleNamespace(id=attempt.session_id, status='expired', payment_status='unpaid', metadata=metadata),
+        ]
+        self.details['status'] = 'APPROVAL_PENDING'
+        self.details['links'] = [{'rel': 'approve', 'href': 'https://www.sandbox.paypal.com/approve'}]
+        def create_result(**kwargs):
+            attempt.refresh_from_db()
+            self.assertIsNotNone(attempt.retired_at)
+            expire.assert_called_once_with(attempt.session_id)
+            return self.details
+        create.side_effect = create_result
+        details.return_value = self.details
+        self.assertEqual(self.paypal_checkout()['subscription_id'], 'I-TEST123')
+        create.assert_called_once()
+
+    @patch('apps.subscriptions.paypal.create_subscription_for_attempt')
+    @patch('apps.subscriptions.stripe_client.retrieve_checkout_session')
+    def test_already_paid_card_blocks_paypal(self, stripe_get, create):
+        self.attempt.delete()
+        attempt = StripeCheckoutAttempt.objects.create(user=self.user, session_id='cs_test_paid')
+        stripe_get.return_value = SimpleNamespace(id=attempt.session_id, status='complete',
+            payment_status='paid', subscription='sub_test', metadata={'user_id': str(self.user.pk), 'checkout_attempt': str(attempt.request_key)})
+        with self.assertRaises(CheckoutBlocked):
+            self.paypal_checkout()
+        create.assert_not_called()
+
+    @patch('apps.subscriptions.paypal.get_subscription_details')
+    @patch('apps.subscriptions.paypal.create_subscription_for_attempt')
+    def test_ambiguous_paypal_creation_reuses_saved_key(self, create, details):
+        self.attempt.delete()
+        create.side_effect = RuntimeError('timeout')
+        with self.assertRaises(RuntimeError):
+            self.paypal_checkout()
+        attempt = PayPalCheckoutAttempt.objects.get(user=self.user)
+        self.details['status'] = 'APPROVAL_PENDING'
+        self.details['links'] = [{'rel': 'approve', 'href': 'https://www.sandbox.paypal.com/approve'}]
+        create.side_effect = None
+        create.return_value = self.details
+        details.return_value = self.details
+        self.paypal_checkout()
+        self.assertEqual(create.call_args_list[0].kwargs['request_key'], attempt.request_key)
+        self.assertEqual(create.call_args_list[1].kwargs['request_key'], attempt.request_key)
+
+    def test_paypal_activation_requires_owned_attempt(self):
+        self.attempt.delete()
+        self.assertEqual(self.activate().status_code, 403)
+
+    def test_payer_email_can_differ_from_verified_account(self):
+        self.details['subscriber']['email_address'] = 'other-funding@example.test'
+        self.assertEqual(self.activate().status_code, 201)
+
+    def test_current_paypal_checkout_is_account_scoped(self):
+        response = self.client.get('/api/subscriptions/paypal/current-checkout/')
+        self.assertEqual(response.data['subscription_id'], 'I-TEST123')
+        other = get_user_model().objects.create_user(username='other-paypal', email='other-paypal@example.test',
+                                                     password='Test-only!Password893', email_verified=True)
+        self.client.force_authenticate(user=other)
+        self.assertEqual(self.client.get('/api/subscriptions/paypal/current-checkout/').status_code, 404)
+
+    def test_approval_url_requires_exact_paypal_host_and_environment(self):
+        from apps.subscriptions.paypal import validated_approval_url
+        self.assertTrue(validated_approval_url('https://www.sandbox.paypal.com/approve'))
+        self.assertFalse(validated_approval_url('https://www.paypal.com/approve'))
+        self.assertFalse(validated_approval_url('https://www.sandbox.paypal.com.evil.test/approve'))
+        self.assertFalse(validated_approval_url('https://www.sandbox.paypal.com@evil.test/approve'))

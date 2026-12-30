@@ -1,4 +1,5 @@
 import logging
+from urllib.parse import urlsplit
 
 import requests
 from django.conf import settings
@@ -40,6 +41,47 @@ def _auth_headers():
 
 
 # --- Subscriptions (Pro Care Plan) ---
+
+def create_subscription_for_attempt(plan_id, user, return_url, cancel_url, request_key):
+    """Create a server-owned subscription with a persistent PayPal request ID."""
+    headers = _auth_headers()
+    headers['PayPal-Request-Id'] = str(request_key)
+    headers['Prefer'] = 'return=representation'
+    response = requests.post(
+        f"{_get_base_url()}/v1/billing/subscriptions",
+        headers=headers,
+        json={
+            'plan_id': plan_id,
+            'quantity': '1',
+            'custom_id': str(user.pk),
+            'application_context': {
+                'brand_name': 'PetVaxCalendar',
+                'user_action': 'SUBSCRIBE_NOW',
+                'shipping_preference': 'NO_SHIPPING',
+                'return_url': return_url,
+                'cancel_url': cancel_url,
+            },
+        },
+        timeout=30,
+    )
+    response.raise_for_status()
+    return response.json()
+
+
+def validated_approval_url(value):
+    if not isinstance(value, str) or len(value) > 2000:
+        return ''
+    parts = urlsplit(value)
+    allowed = {'www.sandbox.paypal.com', 'sandbox.paypal.com'} if getattr(settings, 'PAYPAL_MODE', 'sandbox') == 'sandbox' else {'www.paypal.com', 'paypal.com'}
+    if parts.scheme == 'https' and parts.netloc in allowed and not parts.username and not parts.password:
+        return value
+    return ''
+
+
+def approval_url_from_subscription(details):
+    return next((url for link in details.get('links', []) if link.get('rel') == 'approve'
+                 if (url := validated_approval_url(link.get('href')))), '')
+
 
 def get_subscription_details(subscription_id):
     """Fetch subscription details from PayPal."""

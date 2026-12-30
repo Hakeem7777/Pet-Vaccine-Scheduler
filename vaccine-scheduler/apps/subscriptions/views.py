@@ -17,8 +17,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from django.contrib.auth import get_user_model
-from .models import Subscription, PayPalWebhookEvent, StripeWebhookEvent, PromoCode, PromoCodeRedemption, StripeCheckoutAttempt
-from .checkout import create_or_recover_checkout, CheckoutBlocked
+from .models import Subscription, PayPalWebhookEvent, StripeWebhookEvent, PromoCode, PromoCodeRedemption, StripeCheckoutAttempt, PayPalCheckoutAttempt
+from .checkout import create_or_recover_checkout, create_or_recover_paypal_checkout, CheckoutBlocked, guard_stripe_checkout, guard_paypal_checkout
 from .serializers import (
     SubscriptionSerializer,
     CreateSubscriptionSerializer,
@@ -82,6 +82,9 @@ def _activate_subscription_from_checkout(session):
         return None, False
 
     existing = Subscription.objects.filter(user=user).first()
+    if PayPalCheckoutAttempt.objects.filter(user=user, retired_at__isnull=True).exists():
+        # Unexpected legacy or stale cross-provider payment: do not overwrite membership.
+        return None, False
     # A repeated checkout callback must never reactivate a cancelled subscription
     # or reset its refund window.
     if existing and existing.stripe_subscription_id == stripe_sub_id:
@@ -224,12 +227,47 @@ def _paypal_has_confirmed_payment(data):
         return False
 
 
+class CreatePayPalCheckoutView(APIView):
+    """Reserve an account-owned PayPal checkout before sending it to the buyer."""
+    permission_classes = [IsAuthenticated, HasVerifiedEmail]
+
+    def post(self, request):
+        origin = getattr(settings, 'FRONTEND_URL', '').rstrip('/')
+        plan_id = getattr(settings, 'PAYPAL_PRO_MONTHLY_PLAN_ID', '')
+        if not origin or (not origin.startswith('https://') and not settings.DEBUG) or not plan_id:
+            return Response({'error': 'PayPal checkout is not configured.'}, status=503)
+        try:
+            result = create_or_recover_paypal_checkout(
+                request.user, plan_id, origin + '/pricing?paypal_return=1',
+                origin + '/pricing?paypal_cancelled=1',
+            )
+            return Response(result)
+        except CheckoutBlocked as exc:
+            return Response({'code': 'checkout_blocked', 'error': str(exc)}, status=409)
+        except Exception:
+            logger.exception('Could not open verified PayPal checkout')
+            return Response({'error': 'Could not open PayPal. If payment was completed, do not pay again.'}, status=502)
+
+
+class CurrentPayPalCheckoutView(APIView):
+    """Return the signed-in account's existing attempt without creating a payment."""
+    permission_classes = [IsAuthenticated, HasVerifiedEmail]
+
+    def get(self, request):
+        attempt = PayPalCheckoutAttempt.objects.filter(
+            user=request.user, retired_at__isnull=True,
+        ).first()
+        if not attempt or not attempt.subscription_id:
+            return Response({'error': 'No PayPal checkout to verify.'}, status=404)
+        return Response({'subscription_id': attempt.subscription_id})
+
+
 class CreateSubscriptionView(APIView):
     """
     Activate Pro Care subscription after PayPal approval.
 
-    The frontend creates the subscription via PayPal JS SDK,
-    then sends the subscription_id here for verification and activation.
+    The backend reserves and creates the subscription, then verifies the
+    provider result against that account-owned attempt.
     """
     permission_classes = [IsAuthenticated, HasVerifiedEmail]
 
@@ -247,10 +285,16 @@ class CreateSubscriptionView(APIView):
         existing = Subscription.objects.filter(user=request.user).first()
         if existing and existing.paypal_subscription_id == paypal_sub_id and existing.is_active:
             return Response(SubscriptionSerializer(existing).data)
-        if existing and (existing.is_active or existing.paypal_subscription_id == paypal_sub_id):
+        if existing and (existing.is_active or existing.paypal_subscription_id == paypal_sub_id or
+                         (existing.payment_provider in ('stripe', 'paypal') and existing.status in ('active', 'pending', 'suspended'))):
             return Response({'error': 'Subscription already exists or is no longer eligible.'}, status=409)
         if Subscription.objects.filter(paypal_subscription_id=paypal_sub_id).exists():
             return Response({'error': 'Subscription is not eligible for this account.'}, status=403)
+
+        if not PayPalCheckoutAttempt.objects.filter(user=request.user, subscription_id=paypal_sub_id, retired_at__isnull=True).exists():
+            return Response({'error': 'PayPal checkout does not belong to this account or needs reconciliation.'}, status=403)
+        if StripeCheckoutAttempt.objects.filter(user=request.user, retired_at__isnull=True).exists():
+            return Response({'error': 'An existing card checkout needs reconciliation. Do not pay again.'}, status=409)
 
         # Verify with PayPal
         try:
@@ -264,8 +308,8 @@ class CreateSubscriptionView(APIView):
 
         if (not settings.PAYPAL_PRO_MONTHLY_PLAN_ID
                 or pp_data.get('plan_id') != settings.PAYPAL_PRO_MONTHLY_PLAN_ID
-                or pp_data.get('custom_id') != str(request.user.pk)
-                or (pp_data.get('subscriber', {}).get('email_address') or '').strip().lower() != request.user.email.strip().lower()):
+                or pp_data.get('id') != paypal_sub_id
+                or pp_data.get('custom_id') != str(request.user.pk)):
             return Response({'error': 'Subscription does not match your account or plan.'}, status=403)
         if pp_data.get('status') != 'ACTIVE' or not _paypal_has_confirmed_payment(pp_data):
             return Response({'error': 'Payment is not yet confirmed. Do not pay again; contact support if payment was completed.'}, status=409)
@@ -288,6 +332,7 @@ class CreateSubscriptionView(APIView):
                 'status': sub_status,
                 'payment_provider': 'paypal',
                 'paypal_subscription_id': paypal_sub_id,
+                'paypal_order_id': None,
                 'stripe_subscription_id': None,
                 'stripe_customer_id': None,
                 'current_period_start': period_start,
@@ -348,7 +393,18 @@ class RedeemPromoCodeView(APIView):
     """Redeem a promo code to get a free Pro Care subscription."""
     permission_classes = [IsAuthenticated, HasVerifiedEmail]
 
+    @transaction.atomic
     def post(self, request):
+        locked_user = get_user_model().objects.select_for_update().get(pk=request.user.pk)
+        if Subscription.objects.filter(user=locked_user, payment_provider__in=('stripe', 'paypal'), status__in=('active', 'pending', 'suspended')).exists():
+            return Response({'error': 'Resolve your existing paid subscription before redeeming a promo code.'}, status=409)
+        try:
+            guard_stripe_checkout(locked_user)
+            guard_paypal_checkout(locked_user)
+        except CheckoutBlocked:
+            return Response({'error': 'Resolve your previous checkout before redeeming a promo code.'}, status=409)
+        except Exception:
+            return Response({'error': 'Could not verify previous checkout. Contact support.'}, status=502)
         serializer = RedeemPromoCodeSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
@@ -356,7 +412,7 @@ class RedeemPromoCodeView(APIView):
 
         # Look up the promo code
         try:
-            promo = PromoCode.objects.get(code__iexact=code_value)
+            promo = PromoCode.objects.select_for_update().get(code__iexact=code_value)
         except PromoCode.DoesNotExist:
             return Response(
                 {'error': 'Invalid promo code.'},

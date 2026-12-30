@@ -27,6 +27,10 @@ def retrieve_subscription_status(subscription_id):
     return stripe.Subscription.retrieve(subscription_id).status
 
 
+def expire_checkout_session(session_id):
+    return stripe.checkout.Session.expire(session_id)
+
+
 def retrieve_checkout_session(session_id):
     """Retrieve a Stripe Checkout Session by ID."""
     return stripe.checkout.Session.retrieve(session_id)

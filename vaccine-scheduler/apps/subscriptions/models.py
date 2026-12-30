@@ -207,3 +207,20 @@ class StripeCheckoutAttempt(models.Model):
             models.UniqueConstraint(fields=['user'], condition=models.Q(retired_at__isnull=True),
                                     name='one_open_stripe_attempt_per_user'),
         ]
+
+
+class PayPalCheckoutAttempt(models.Model):
+    """Only the server can create an approval for this durable attempt."""
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+                             related_name='paypal_checkout_attempts')
+    request_key = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    subscription_id = models.CharField(max_length=255, unique=True, null=True, blank=True)
+    approval_url = models.URLField(max_length=2000, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    retired_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['user'], condition=models.Q(retired_at__isnull=True),
+                                    name='one_open_paypal_attempt_per_user'),
+        ]

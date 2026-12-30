@@ -10,6 +10,16 @@ export async function getSubscriptionStatus() {
   return response.data;
 }
 
+export async function createPayPalCheckout() {
+  const response = await client.post('/subscriptions/paypal/create-checkout/');
+  return response.data;
+}
+
+export async function getCurrentPayPalCheckout() {
+  const response = await client.get('/subscriptions/paypal/current-checkout/');
+  return response.data;
+}
+
 export async function createSubscription(data) {
   const response = await client.post('/subscriptions/create/', data);
   return response.data;

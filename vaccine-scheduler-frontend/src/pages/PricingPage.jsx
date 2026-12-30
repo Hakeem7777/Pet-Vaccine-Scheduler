@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { PayPalButtons, usePayPalScriptReducer } from '@paypal/react-paypal-js';
 import { useAuth } from '../context/AuthContext';
 import EmailVerificationBanner from '../components/auth/EmailVerificationBanner';
 import * as subscriptionsApi from '../api/subscriptions';
@@ -91,8 +90,8 @@ function PricingPage() {
   const [error, setError] = useState(null);
   const [processingPlan, setProcessingPlan] = useState(null);
 
-  const [{ isPending: isPayPalPending }] =
-    usePayPalScriptReducer();
+  const paypalInFlight = useRef(false);
+  const paypalReturnHandled = useRef(false);
 
   const [paymentMethod, setPaymentMethod] =
     useState('stripe');
@@ -213,8 +212,56 @@ function PricingPage() {
     }
   }
 
+  useEffect(() => {
+    if (!isAuthenticated || !user?.id || paypalReturnHandled.current) return;
+    if (queryParams.get('paypal_return') === '1') {
+      paypalReturnHandled.current = true;
+      setPaymentMethod('paypal');
+      setProcessingPlan('pro');
+      subscriptionsApi.getCurrentPayPalCheckout()
+        .then(({ subscription_id }) => handleProApprove({ subscriptionID: subscription_id }))
+        .catch(() => {
+          setProcessingPlan(null);
+          setError('Could not confirm your PayPal payment. Do not pay again if you were charged. Contact support@petvaxcalendar.com.');
+        });
+    } else if (queryParams.get('paypal_cancelled') === '1') {
+      paypalReturnHandled.current = true;
+      setPaymentMethod('paypal');
+      setError('PayPal approval was not completed. Resume PayPal to continue, or contact support to resolve it before switching payment methods.');
+    }
+  }, [isAuthenticated, user?.id, location.search]);
+
+  async function handlePayPalCheckout() {
+    if (paypalInFlight.current || stripeInFlight.current) return;
+    paypalInFlight.current = true;
+    setProcessingPlan('pro');
+    setError(null);
+    setCheckoutError('');
+    try {
+      const result = await subscriptionsApi.createPayPalCheckout();
+      if (result.recovery_subscription_id) {
+        await handleProApprove({ subscriptionID: result.recovery_subscription_id });
+        return;
+      }
+      const url = new URL(result.checkout_url);
+      if (url.protocol !== 'https:' || !['www.paypal.com', 'paypal.com', 'www.sandbox.paypal.com', 'sandbox.paypal.com'].includes(url.host)) {
+        throw new Error('Invalid PayPal checkout destination');
+      }
+      const params = { value: 19.99, currency: 'USD', payment_method: 'paypal', feature: requestedFeature || 'general', source: upgradeSource };
+      saveCheckoutContext({ payment_method: 'paypal', transaction_id: result.subscription_id, feature: params.feature, upgrade_source: upgradeSource });
+      trackEvent('checkout_started', params);
+      trackEvent('begin_checkout', { ...params, items: [{ item_id: 'pro_care_monthly', item_name: 'Pro Care Plan', price: 19.99, quantity: 1 }] });
+      window.location.href = url.href;
+    } catch (err) {
+      setError(err.response?.data?.code === 'checkout_blocked' ? (err.response.data.error || 'Resolve your previous checkout before paying again.') : err.response?.status === 409 ? 'A previous subscription needs to be resolved. Do not pay again if you were charged.' : 'Unable to open PayPal. If you completed a payment, do not pay again. Contact support@petvaxcalendar.com.');
+    } finally {
+      paypalInFlight.current = false;
+      setProcessingPlan(null);
+    }
+  }
+
   async function handleStripeCheckout() {
-    if (stripeInFlight.current) return;
+    if (stripeInFlight.current || paypalInFlight.current) return;
     stripeInFlight.current = true;
     setStripeLoading(true);
     setCheckoutError('');
@@ -274,7 +321,7 @@ function PricingPage() {
 
       window.location.href = checkout_url;
     } catch (err) {
-      setCheckoutError(err.response?.data?.code === 'checkout_blocked' ? 'A previous subscription or checkout needs to be resolved. Do not pay again if you were already charged. Please check your account or contact support@petvaxcalendar.com.' : err.response?.data?.code === 'payment_pending' ? 'A previous payment is still being confirmed. Do not pay again. Please check your account or contact support@petvaxcalendar.com.' : err.response?.status === 409 ? 'Your account already has an active subscription. Refresh this page to see your benefits.' : 'Unable to open secure checkout. Please try again or contact support@petvaxcalendar.com.');
+      setCheckoutError(err.response?.data?.code === 'checkout_blocked' ? (err.response.data.error || 'Resolve your previous checkout before paying again.') : err.response?.data?.code === 'payment_pending' ? 'A previous payment is still being confirmed. Do not pay again. Please check your account or contact support@petvaxcalendar.com.' : err.response?.status === 409 ? 'Your account already has an active subscription. Refresh this page to see your benefits.' : 'Unable to open secure checkout. Please try again or contact support@petvaxcalendar.com.');
       stripeInFlight.current = false;
       setStripeLoading(false);
     }
@@ -668,86 +715,9 @@ function PricingPage() {
                 {paymentMethod === 'stripe' && checkoutError && <p role="alert" className="error-message">{checkoutError}</p>}
 
                 {paymentMethod === 'paypal' && (
-                  processingPlan === 'pro' ||
-                  isPayPalPending
-                    ? (
-                      <LoadingSpinner />
-                    ) : (
-                      <PayPalButtons
-                        style={{
-                          layout: 'vertical',
-                          label: 'subscribe',
-                          shape: 'pill',
-                          color: 'gold',
-                        }}
-                        createSubscription={async (
-                          data,
-                          actions
-                        ) => {
-                          const subscriptionID =
-                            await actions.subscription.create({
-                              plan_id:
-                                plans?.pro?.paypal_plan_id ||
-                                '',
-                              custom_id: String(user.id),
-                            });
-
-                          const checkoutParams = {
-                            value: 19.99,
-                            currency: 'USD',
-                            payment_method: 'paypal',
-                            feature:
-                              requestedFeature ||
-                              'general',
-                            source:
-                              upgradeSource,
-                          };
-
-                          saveCheckoutContext({
-                            payment_method: 'paypal',
-                            feature:
-                              requestedFeature ||
-                              'general',
-                            upgrade_source:
-                              upgradeSource,
-                            transaction_id:
-                              subscriptionID,
-                          });
-
-                          trackEvent(
-                            'checkout_started',
-                            checkoutParams
-                          );
-
-                          trackEvent(
-                            'begin_checkout',
-                            {
-                              ...checkoutParams,
-                              items: [
-                                {
-                                  item_id:
-                                    'pro_care_monthly',
-                                  item_name:
-                                    'Pro Care Plan',
-                                  price: 19.99,
-                                  quantity: 1,
-                                },
-                              ],
-                            }
-                          );
-
-                          return subscriptionID;
-                        }}
-                        onApprove={(data) =>
-                          handleProApprove(data)
-                        }
-                        onError={() =>
-                          setError(
-                            'PayPal encountered an error. Please try again.'
-                          )
-                        }
-                      />
-                    )
+                  processingPlan === 'pro' || stripeLoading
+                    ? <button className="btn btn-primary btn-block" disabled aria-busy="true">Opening secure checkout…</button>
+                    : <button className="btn btn-primary btn-block" onClick={handlePayPalCheckout}>Subscribe with PayPal</button>
                 )}
               </>
             )}
