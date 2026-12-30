@@ -23,6 +23,11 @@ def create_checkout_session_for_attempt(price_id, user, success_url, cancel_url,
     )
 
 
+def retrieve_subscription_for_lifecycle(subscription_id):
+    """Read the live subscription and its latest invoice, not an event snapshot."""
+    return stripe.Subscription.retrieve(subscription_id, expand=['latest_invoice']).to_dict()
+
+
 def retrieve_subscription_status(subscription_id):
     return stripe.Subscription.retrieve(subscription_id).status
 

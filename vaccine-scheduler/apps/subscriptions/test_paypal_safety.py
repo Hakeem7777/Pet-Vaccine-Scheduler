@@ -6,6 +6,8 @@ from rest_framework.test import APIClient
 from apps.subscriptions.models import Subscription, PayPalWebhookEvent, PayPalCheckoutAttempt, StripeCheckoutAttempt
 from apps.subscriptions.checkout import create_or_recover_paypal_checkout, create_or_recover_checkout, CheckoutBlocked
 from types import SimpleNamespace
+from datetime import timedelta
+from django.utils import timezone
 from config.staging_middleware import StagingAccessMiddleware
 
 @override_settings(PAYPAL_PRO_MONTHLY_PLAN_ID='P-TEST', PAYPAL_MODE='sandbox', PAYPAL_WEBHOOK_ID='test-webhook')
@@ -16,7 +18,7 @@ class PayPalSafetyTests(TestCase):
         self.client.force_authenticate(user=self.user)
         self.details = {'id': 'I-TEST123', 'status': 'ACTIVE', 'plan_id': 'P-TEST',
                         'custom_id': str(self.user.pk), 'subscriber': {'email_address': self.user.email},
-                        'billing_info': {'last_payment': {'time': '2026-12-29T00:00:00Z', 'amount': {'currency_code': 'USD', 'value': '19.99'}}, 'next_billing_time': '2099-01-29T00:00:00Z'}}
+                        'billing_info': {'last_payment': {'time': (timezone.now() - timedelta(minutes=1)).isoformat(), 'amount': {'currency_code': 'USD', 'value': '19.99'}}, 'next_billing_time': (timezone.now() + timedelta(days=30)).isoformat()}}
         self.attempt = PayPalCheckoutAttempt.objects.create(user=self.user, subscription_id='I-TEST123', approval_url='https://www.sandbox.paypal.com/webapps/billing/subscriptions?ba_token=test')
         self.event = {'id': 'WH-TEST', 'event_type': 'PAYMENT.SALE.COMPLETED',
                       'resource': {'id': 'SALE-TEST', 'billing_agreement_id': 'I-TEST123'}}
@@ -82,6 +84,63 @@ class PayPalSafetyTests(TestCase):
         with patch('apps.subscriptions.views.paypal.get_subscription_details', return_value=self.details):
             self.assertEqual(self.send_event().status_code, 200)
         self.assertFalse(Subscription.objects.get(user=self.user).is_paid)
+
+    @patch('apps.subscriptions.views.paypal.verify_webhook_signature', return_value=True)
+    def test_paid_renewal_and_delayed_failure_use_current_paypal_state(self, verify):
+        self.assertEqual(self.activate().status_code, 201)
+        sub = Subscription.objects.get(user=self.user)
+        sub.status = 'suspended'
+        sub.current_period_start = timezone.now() - timedelta(days=31)
+        sub.current_period_end = timezone.now() - timedelta(days=1)
+        sub.save(update_fields=['status', 'current_period_start', 'current_period_end'])
+        with patch('apps.subscriptions.views.paypal.get_subscription_details', return_value=self.details):
+            self.assertEqual(self.send_event().status_code, 200)
+            self.event['id'] = 'WH-LATE'
+            self.event['event_type'] = 'BILLING.SUBSCRIPTION.PAYMENT.FAILED'
+            self.event['resource'] = {'id': 'I-TEST123'}
+            self.assertEqual(self.send_event().status_code, 200)
+        sub.refresh_from_db()
+        self.assertTrue(sub.is_paid)
+        from dateutil.parser import isoparse
+        self.assertEqual(sub.current_period_end, isoparse(self.details['billing_info']['next_billing_time']))
+
+    @patch('apps.subscriptions.views.paypal.verify_webhook_signature', return_value=True)
+    def test_unpaid_balance_blocks_access_even_when_paypal_is_active(self, verify):
+        self.assertEqual(self.activate().status_code, 201)
+        self.details['billing_info']['outstanding_balance'] = {'currency_code': 'USD', 'value': '19.99'}
+        with patch('apps.subscriptions.views.paypal.get_subscription_details', return_value=self.details):
+            self.assertEqual(self.send_event().status_code, 200)
+        self.assertFalse(Subscription.objects.get(user=self.user).is_paid)
+
+    @patch('apps.subscriptions.views.paypal.verify_webhook_signature', return_value=True)
+    def test_advanced_billing_date_without_new_payment_does_not_extend_access(self, verify):
+        self.assertEqual(self.activate().status_code, 201)
+        sub = Subscription.objects.get(user=self.user)
+        old_end = sub.current_period_end
+        self.details['billing_info']['next_billing_time'] = (old_end + timedelta(days=30)).isoformat()
+        with patch('apps.subscriptions.views.paypal.get_subscription_details', return_value=self.details):
+            self.assertEqual(self.send_event().status_code, 200)
+        sub.refresh_from_db()
+        self.assertFalse(sub.is_paid)
+        self.assertEqual(sub.current_period_end, old_end)
+
+    @patch('apps.subscriptions.views.paypal.verify_webhook_signature', return_value=True)
+    def test_wrong_account_webhook_does_not_change_membership(self, verify):
+        self.assertEqual(self.activate().status_code, 201)
+        self.details['custom_id'] = 'not-the-owner'
+        with patch('apps.subscriptions.views.paypal.get_subscription_details', return_value=self.details):
+            self.assertEqual(self.send_event().status_code, 500)
+        self.assertFalse(PayPalWebhookEvent.objects.filter(event_id='WH-TEST', processed=True).exists())
+        self.assertTrue(Subscription.objects.get(user=self.user).is_paid)
+
+    @patch('apps.subscriptions.views.paypal.verify_webhook_signature', return_value=True)
+    def test_cancelled_subscription_ignores_late_paid_event(self, verify):
+        self.assertEqual(self.activate().status_code, 201)
+        Subscription.objects.filter(user=self.user).update(status='cancelled')
+        with patch('apps.subscriptions.views.paypal.get_subscription_details') as fetch:
+            self.assertEqual(self.send_event().status_code, 200)
+            fetch.assert_not_called()
+        self.assertEqual(Subscription.objects.get(user=self.user).status, 'cancelled')
 
     def test_staging_gate_restricts_paypal_exception(self):
         factory = RequestFactory()

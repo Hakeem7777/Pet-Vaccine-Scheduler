@@ -736,12 +736,16 @@ class StripeWebhookView(APIView):
     def _process_event(self, event_type, obj):
         if event_type == 'checkout.session.completed':
             self._handle_checkout_completed(obj)
-        elif event_type == 'customer.subscription.updated':
-            self._handle_subscription_updated(obj)
-        elif event_type == 'customer.subscription.deleted':
-            self._handle_subscription_deleted(obj)
-        elif event_type == 'invoice.payment_succeeded':
-            self._handle_invoice_paid(obj)
+        elif event_type in ('customer.subscription.updated', 'customer.subscription.deleted'):
+            from .lifecycle import sync_stripe_subscription
+            if obj.get('id'):
+                sync_stripe_subscription(obj['id'])
+        elif event_type in ('invoice.payment_succeeded', 'invoice.paid', 'invoice.payment_failed',
+                            'invoice.payment_action_required'):
+            from .lifecycle import sync_stripe_subscription
+            provider_id = obj.get('subscription') or ((obj.get('parent') or {}).get('subscription_details') or {}).get('subscription')
+            if provider_id:
+                sync_stripe_subscription(provider_id)
 
     def _handle_checkout_completed(self, session):
         if session.get('id') and StripeCheckoutAttempt.objects.filter(session_id=session['id'], retired_at__isnull=False).exists():
@@ -751,84 +755,6 @@ class StripeWebhookView(APIView):
             if sub is None:
                 logger.warning('Paid checkout could not be matched to an eligible account')
                 raise ValueError('Paid checkout requires reconciliation')
-
-    def _handle_subscription_updated(self, subscription):
-        stripe_sub_id = subscription.get('id')
-        if not stripe_sub_id:
-            return
-
-        try:
-            sub = Subscription.objects.get(stripe_subscription_id=stripe_sub_id)
-        except Subscription.DoesNotExist:
-            return
-
-        if sub.status in ('cancelled', 'expired'):
-            return
-        stripe_status = subscription.get('status', '')
-        status_map = {
-            'active': 'active',
-            'past_due': 'suspended',
-            'unpaid': 'suspended',
-            'canceled': 'cancelled',
-            'incomplete': 'pending',
-            'incomplete_expired': 'expired',
-            'trialing': 'active',
-        }
-        new_status = status_map.get(stripe_status, sub.status)
-        sub.status = new_status
-
-        current_period_end = subscription.get('current_period_end')
-        if not current_period_end:
-            periods = [item.get('current_period_end') for item in subscription.get('items', {}).get('data', []) if item.get('current_period_end')]
-            current_period_end = min(periods) if periods else None
-        if current_period_end:
-            from datetime import datetime
-            sub.current_period_end = datetime.fromtimestamp(
-                current_period_end, tz=datetime_timezone.utc
-            )
-
-        sub.save(update_fields=['status', 'current_period_end', 'updated_at'])
-
-    def _handle_subscription_deleted(self, subscription):
-        stripe_sub_id = subscription.get('id')
-        if not stripe_sub_id:
-            return
-
-        try:
-            sub = Subscription.objects.get(stripe_subscription_id=stripe_sub_id)
-        except Subscription.DoesNotExist:
-            return
-
-        sub.status = 'cancelled'
-        sub.cancelled_at = timezone.now()
-        sub.save(update_fields=['status', 'cancelled_at', 'updated_at'])
-
-        # Sync plan change to Brevo (non-blocking)
-        from apps.brevo.services import sync_plan_change
-        sync_plan_change(sub.user, "Free")
-
-    def _handle_invoice_paid(self, invoice):
-        stripe_sub_id = invoice.get('subscription') or ((invoice.get('parent') or {}).get('subscription_details') or {}).get('subscription')
-        if not stripe_sub_id:
-            return
-
-        try:
-            sub = Subscription.objects.get(stripe_subscription_id=stripe_sub_id)
-        except Subscription.DoesNotExist:
-            return
-
-        periods = [line.get('period', {}).get('end') for line in invoice.get('lines', {}).get('data', []) if line.get('period', {}).get('end')]
-        period_end = max(periods) if periods else None
-        if period_end:
-            from datetime import datetime
-            sub.current_period_end = datetime.fromtimestamp(
-                period_end, tz=datetime_timezone.utc
-            )
-            if sub.status in ('cancelled', 'expired'):
-                return
-            sub.status = 'active'
-            sub.save(update_fields=['status', 'current_period_end', 'updated_at'])
-
 
 @method_decorator(csrf_exempt, name='dispatch')
 class PayPalWebhookView(APIView):
@@ -884,36 +810,12 @@ class PayPalWebhookView(APIView):
     def _process_event(self, event_type, paypal_sub_id, resource):
         supported = {'BILLING.SUBSCRIPTION.ACTIVATED', 'BILLING.SUBSCRIPTION.CANCELLED',
                      'BILLING.SUBSCRIPTION.SUSPENDED', 'BILLING.SUBSCRIPTION.EXPIRED',
-                     'BILLING.SUBSCRIPTION.PAYMENT.FAILED', 'PAYMENT.SALE.COMPLETED'}
-        if event_type not in supported or not paypal_sub_id.startswith('I-'):
+                     'BILLING.SUBSCRIPTION.UPDATED', 'BILLING.SUBSCRIPTION.PAYMENT.FAILED',
+                     'PAYMENT.SALE.COMPLETED'}
+        if event_type not in supported or not isinstance(paypal_sub_id, str) or not paypal_sub_id.startswith('I-'):
             return
-        sub = Subscription.objects.select_for_update().filter(
-            paypal_subscription_id=paypal_sub_id, payment_provider='paypal').first()
-        if not sub or sub.status in ('cancelled', 'expired'):
-            return
-        # Read current provider state rather than blindly applying stale event snapshots.
-        current = paypal.get_subscription_details(paypal_sub_id)
-        provider_status = current.get('status')
-        status_map = {'CANCELLED': 'cancelled', 'EXPIRED': 'expired', 'SUSPENDED': 'suspended'}
-        if provider_status in status_map:
-            sub.status = status_map[provider_status]
-            if sub.status == 'cancelled':
-                sub.cancelled_at = timezone.now()
-        elif provider_status == 'ACTIVE':
-            billing = current.get('billing_info') or {}
-            if billing.get('failed_payments_count', 0) or not _paypal_has_confirmed_payment(current):
-                sub.status = 'suspended'
-            elif current.get('plan_id') == settings.PAYPAL_PRO_MONTHLY_PLAN_ID:
-                next_billing = billing.get('next_billing_time')
-                if not next_billing:
-                    raise ValueError('Missing PayPal billing period')
-                sub.current_period_end = date_parser.isoparse(next_billing)
-                sub.status = 'active'
-            else:
-                sub.status = 'suspended'
-        else:
-            sub.status = 'pending'
-        sub.save(update_fields=['status', 'cancelled_at', 'current_period_end', 'updated_at'])
+        from .lifecycle import sync_paypal_subscription
+        sync_paypal_subscription(paypal_sub_id)
 
 
 class RecordPdfExportView(APIView):

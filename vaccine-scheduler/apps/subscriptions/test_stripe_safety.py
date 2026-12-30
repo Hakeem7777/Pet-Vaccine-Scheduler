@@ -415,3 +415,109 @@ class RefundSafetyTests(TestCase):
         self.assertEqual(result.data['refund_status'], 'needs_review')
         result = client.get('/api/subscriptions/status/')
         self.assertEqual(result.data['refund_status'], 'needs_review')
+
+
+@override_settings(STRIPE_WEBHOOK_SECRET='whsec_ci_only', STRIPE_PRO_MONTHLY_PRICE_ID='price_test_pro')
+class StripeLifecycleTests(TestCase):
+    """Signed delivery tests with a current provider snapshot, never live payments."""
+    send_event = StripeSafetyTests.send_event
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username='stripe-renewal', email='stripe-renewal@example.test', password='Test-only123!')
+        self.client = APIClient()
+        self.old_start = timezone.now() - timedelta(days=31)
+        self.old_end = timezone.now() - timedelta(days=1)
+        self.sub = Subscription.objects.create(user=self.user, plan='pro', billing_cycle='monthly',
+            payment_provider='stripe', status='active', stripe_subscription_id='sub_renewal',
+            stripe_customer_id='cus_renewal', current_period_start=self.old_start, current_period_end=self.old_end)
+        self.start = int(self.old_end.timestamp())
+        self.end = int((timezone.now() + timedelta(days=29)).timestamp())
+        self.current = {'id': 'sub_renewal', 'customer': 'cus_renewal', 'status': 'active',
+            'items': {'data': [{'id': 'si_pro', 'price': {'id': 'price_test_pro'},
+                                'current_period_start': self.start, 'current_period_end': self.end}]},
+            'latest_invoice': {'id': 'in_new', 'customer': 'cus_renewal', 'status': 'paid',
+                'currency': 'usd', 'amount_paid': 1999,
+                'parent': {'subscription_details': {'subscription': 'sub_renewal'}},
+                'lines': {'data': [{'parent': {'subscription_item_details': {'subscription_item': 'si_pro'}},
+                                    'period': {'start': self.start, 'end': self.end}}]}}}
+
+    def event(self, name, event_type='invoice.payment_succeeded', obj=None):
+        if obj is None:
+            obj = {'id': 'in_old', 'parent': {'subscription_details': {'subscription': 'sub_renewal'}}}
+        return {'id': name, 'object': 'event', 'type': event_type, 'data': {'object': obj}}
+
+    @patch('apps.subscriptions.stripe_client.retrieve_subscription_for_lifecycle')
+    def test_paid_renewal_updates_billing_period_and_restores_access(self, fetch):
+        self.sub.status = 'suspended'
+        self.sub.save(update_fields=['status'])
+        fetch.return_value = self.current
+        event = self.event('evt_paid')
+        self.assertEqual(self.send_event(event).status_code, 200)
+        self.assertEqual(self.send_event(event).status_code, 200)
+        fetch.assert_called_once_with('sub_renewal')
+        self.sub.refresh_from_db()
+        self.assertTrue(self.sub.is_paid)
+        self.assertEqual(int(self.sub.current_period_end.timestamp()), self.end)
+        self.assertEqual(int(self.sub.current_period_start.timestamp()), self.start)
+
+    @patch('apps.subscriptions.stripe_client.retrieve_subscription_for_lifecycle')
+    def test_failed_renewal_suspends_and_old_paid_event_cannot_reactivate(self, fetch):
+        self.current['status'] = 'past_due'
+        fetch.return_value = self.current
+        self.assertEqual(self.send_event(self.event('evt_fail', 'invoice.payment_failed')).status_code, 200)
+        self.assertEqual(self.send_event(self.event('evt_late_paid')).status_code, 200)
+        self.sub.refresh_from_db()
+        self.assertEqual(self.sub.status, 'suspended')
+        self.assertFalse(self.sub.is_paid)
+
+    @patch('apps.subscriptions.stripe_client.retrieve_subscription_for_lifecycle')
+    def test_late_failure_does_not_undo_recovered_payment(self, fetch):
+        fetch.return_value = self.current
+        self.assertEqual(self.send_event(self.event('evt_paid')).status_code, 200)
+        self.assertEqual(self.send_event(self.event('evt_late_failure', 'invoice.payment_failed')).status_code, 200)
+        self.sub.refresh_from_db()
+        self.assertTrue(self.sub.is_paid)
+        self.assertEqual(int(self.sub.current_period_end.timestamp()), self.end)
+
+    @patch('apps.subscriptions.stripe_client.retrieve_subscription_for_lifecycle')
+    def test_active_status_without_paid_current_invoice_cannot_extend_access(self, fetch):
+        self.current['latest_invoice']['status'] = 'open'
+        fetch.return_value = self.current
+        self.assertEqual(self.send_event(self.event('evt_updated', 'customer.subscription.updated', {'id': 'sub_renewal', 'status': 'active'})).status_code, 200)
+        self.sub.refresh_from_db()
+        self.assertFalse(self.sub.is_paid)
+        self.assertEqual(self.sub.current_period_end, self.old_end)
+
+    @patch('apps.subscriptions.stripe_client.retrieve_subscription_for_lifecycle')
+    def test_old_paid_invoice_cannot_extend_new_period(self, fetch):
+        self.current['latest_invoice']['lines']['data'][0]['period']['end'] = self.start
+        fetch.return_value = self.current
+        self.assertEqual(self.send_event(self.event('evt_old')).status_code, 200)
+        self.sub.refresh_from_db()
+        self.assertFalse(self.sub.is_paid)
+        self.assertEqual(self.sub.current_period_end, self.old_end)
+
+    @patch('apps.subscriptions.stripe_client.retrieve_subscription_for_lifecycle')
+    def test_cancelled_subscription_never_revived(self, fetch):
+        self.sub.status = 'cancelled'
+        self.sub.save(update_fields=['status'])
+        self.assertEqual(self.send_event(self.event('evt_late')).status_code, 200)
+        fetch.assert_not_called()
+        self.sub.refresh_from_db()
+        self.assertEqual(self.sub.status, 'cancelled')
+
+    @patch('apps.subscriptions.stripe_client.retrieve_subscription_for_lifecycle')
+    def test_provider_lookup_failure_retries_and_wrong_customer_does_not_activate(self, fetch):
+        event = self.event('evt_retry')
+        fetch.side_effect = RuntimeError('temporarily unavailable')
+        self.assertEqual(self.send_event(event).status_code, 500)
+        self.assertFalse(StripeWebhookEvent.objects.filter(event_id='evt_retry', processed=True).exists())
+        fetch.side_effect = None
+        self.current['customer'] = 'cus_wrong'
+        fetch.return_value = self.current
+        self.assertEqual(self.send_event(event).status_code, 500)
+        self.current['customer'] = 'cus_renewal'
+        self.assertEqual(self.send_event(event).status_code, 200)
+        self.sub.refresh_from_db()
+        self.assertTrue(self.sub.is_paid)
