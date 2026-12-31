@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 import backup
 
 REF = "a" * 20
-URL = f"postgresql://backup.{REF}:secret@aws-0-us-east-1.pooler.supabase.com:5432/postgres?sslmode=disable"
+URL = f"postgresql://petvax_backup.{REF}:secret@aws-0-us-east-1.pooler.supabase.com:5432/postgres?sslmode=disable"
 ENV = {"BACKUP_DATABASE_URL": URL, "BACKUP_EXPECTED_PROJECT_REF": REF,
        "PATH": "/usr/bin", "BACKUP_R2_ENDPOINT": "https://" + "a" * 32 + ".r2.cloudflarestorage.com"}
 
@@ -39,6 +39,23 @@ class ConfigTests(unittest.TestCase):
     def test_reject_missing_cert(self, _):
         with patch.dict(os.environ, ENV, clear=True), self.assertRaises(ValueError):
             backup.database_env()
+
+    @patch("backup.Path.is_file", return_value=True)
+    def test_reject_admin_database_role(self, _):
+        with patch.dict(os.environ, {**ENV, "BACKUP_DATABASE_URL": URL.replace("petvax_backup.", "postgres.")}, clear=True):
+            with self.assertRaises(ValueError):
+                backup.database_env()
+
+    def test_pq_recipient_format(self):
+        recipient = "age1pq1" + "q" * 2000
+        with patch.dict(os.environ, {"BACKUP_AGE_RECIPIENT": recipient}, clear=True):
+            self.assertEqual(backup.pq_recipient(), recipient)
+
+    def test_reject_legacy_or_private_recipient(self):
+        for key in ["age1" + "q" * 58, "AGE-SECRET-KEY-PQ-1" + "Q" * 60, "age1pq1" + "q" * 2000 + "\n"]:
+            with self.subTest(key_type=key[:7]), patch.dict(os.environ, {"BACKUP_AGE_RECIPIENT": key}, clear=True):
+                with self.assertRaises(ValueError):
+                    backup.pq_recipient()
 
     def test_r2_endpoint_allowlist(self):
         with patch.dict(os.environ, ENV, clear=True):
