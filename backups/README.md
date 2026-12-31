@@ -32,11 +32,11 @@ Do not link the web service's entire environment group.
 
 Set these variables in the cron service only:
 - BACKUP_DATABASE_URL: staging session pooler URL (5432), with a dedicated,
-  approved backup database credential.
+  approved backup database credential named `petvax_backup`.
 - BACKUP_EXPECTED_PROJECT_REF: staging Supabase project reference.
 - BACKUP_R2_ENDPOINT: R2 S3 HTTPS account endpoint.
 - BACKUP_R2_ACCESS_KEY_ID / BACKUP_R2_SECRET_ACCESS_KEY: bucket-scoped S3 keys.
-- BACKUP_AGE_RECIPIENT: traditional X25519 age public recipient (age1...).
+- BACKUP_AGE_RECIPIENT: native hybrid post-quantum age v1.4.0 public recipient (age1pq1...).
   The offline private identity must never be uploaded to Render.
 - BACKUP_RESEND_API_KEY: separate sending-only Resend API key.
 - BACKUP_ALERT_FROM: verified sender address.
@@ -55,6 +55,14 @@ restore into a new isolated PostgreSQL 17 instance. Inventory required extension
 and roles before restoring; verify table counts, application functionality, grants,
 and restore time. Never restore over staging or production during this exercise.
 Do not publish any dump, keys, or credentials.
+
+## Encryption build check
+
+The Docker build compiles a version-pinned age binary using Go module checksum
+verification and performs an encryption/decryption round trip with disposable
+keys. Only the age executable is copied into the runtime image. The runtime
+rejects legacy and private key formats and preflights the configured recipient
+before connecting to the database.
 
 ## Tests
 
