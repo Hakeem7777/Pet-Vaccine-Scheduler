@@ -35,7 +35,7 @@ def database_env():
         or not (uri.hostname or "").endswith(".pooler.supabase.com")
         or uri.port != 5432
         or uri.path != "/postgres"
-        or not user.endswith("." + ref)
+        or user != "petvax_backup." + ref
         or not password
         or uri.fragment
     ):
@@ -68,6 +68,15 @@ def r2_endpoint():
     ):
         raise ValueError("Expected an R2 HTTPS account endpoint")
     return "https://" + uri.netloc
+
+
+def pq_recipient():
+    recipient = required("BACKUP_AGE_RECIPIENT")
+    # Only a native hybrid public recipient, never a private identity or legacy key.
+    # age performs full decoding and cryptographic validation before the dump.
+    if not re.fullmatch(r"age1pq1[023456789acdefghjklmnpqrstuvwxyz]{1000,4096}", recipient):
+        raise ValueError("Expected a native post-quantum age public recipient")
+    return recipient
 
 
 def run(args, env=None, capture=False):
@@ -144,9 +153,7 @@ def main():
         import boto3
         from botocore.config import Config
         env = database_env()
-        recipient = required("BACKUP_AGE_RECIPIENT")
-        if not re.fullmatch(r"age1[a-z0-9]{58}", recipient):
-            raise ValueError("Expected an age public recipient")
+        recipient = pq_recipient()
         for name in ("BACKUP_ALERT_FROM", "BACKUP_ALERT_TO", "BACKUP_RESEND_API_KEY"):
             required(name)
         client = boto3.client(
@@ -162,6 +169,10 @@ def main():
         with tempfile.TemporaryDirectory(prefix="pvc-backup-") as tmp:
             dump = Path(tmp) / "database.dump"
             encrypted = Path(tmp) / "database.dump.age"
+            stage = "encryption recipient preflight"
+            probe = Path(tmp) / "recipient-probe.age"
+            run(["age", "-r", recipient, "-o", str(probe), "/dev/null"])
+            probe.unlink()
             stage = "database dump"
             print("Creating staging application schema archive.", flush=True)
             run(["pg_dump", "--format=custom", "--schema=public", "--strict-names",
