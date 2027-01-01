@@ -1,5 +1,5 @@
-import { useState, useRef } from 'react';
-import { uploadDogDocument, deleteDogDocument, downloadAllDocuments } from '../../api/dogs';
+import { useState, useRef, useEffect } from 'react';
+import { uploadDogDocument, deleteDogDocument, downloadAllDocuments, getDogDocumentFile } from '../../api/dogs';
 import { useAuth } from '../../context/AuthContext';
 import UpgradePrompt from '../subscription/UpgradePrompt';
 import Modal from '../common/Modal';
@@ -48,6 +48,65 @@ function DogDocumentsSection({ dogId, documents = [], onDocumentsChange }) {
   const [deleteModal, setDeleteModal] = useState(null);
   const [viewDoc, setViewDoc] = useState(null);
   const fileInputRef = useRef(null);
+  const viewRequest = useRef(null);
+  const [viewLoading, setViewLoading] = useState(false);
+
+  // Object URLs are temporary; release them when the viewer closes/unmounts.
+  useEffect(() => {
+    const url = viewDoc?.objectUrl;
+    return () => { if (url) URL.revokeObjectURL(url); };
+  }, [viewDoc?.objectUrl]);
+  useEffect(() => {
+    setViewDoc(null);
+    setViewLoading(false);
+    return () => viewRequest.current?.abort();
+  }, [dogId]);
+
+  function closeViewer() {
+    viewRequest.current?.abort();
+    viewRequest.current = null;
+    setViewLoading(false);
+    setViewDoc(null);
+  }
+
+  async function handleView(doc) {
+    viewRequest.current?.abort();
+    const controller = new AbortController();
+    viewRequest.current = controller;
+    setError(null);
+    setViewDoc(doc);
+    setViewLoading(true);
+    try {
+      const blob = await getDogDocumentFile(dogId, doc.id, controller.signal);
+      if (controller.signal.aborted) return;
+      setViewDoc({ ...doc, objectUrl: URL.createObjectURL(blob) });
+    } catch {
+      if (!controller.signal.aborted) {
+        setViewDoc(null);
+        setError('This document is currently unavailable.');
+      }
+    } finally {
+      if (!controller.signal.aborted) setViewLoading(false);
+    }
+  }
+
+  async function handleDownload(doc) {
+    setError(null);
+    try {
+      const blob = await getDogDocumentFile(dogId, doc.id);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = doc.original_filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      setError('Failed to download document.');
+    }
+  }
+
 
   async function handleFileSelect(e) {
     const file = e.target.files?.[0];
@@ -123,13 +182,15 @@ function DogDocumentsSection({ dogId, documents = [], onDocumentsChange }) {
 
   function renderViewer() {
     if (!viewDoc) return null;
-    const { content_type, download_url, original_filename } = viewDoc;
+    if (viewLoading) return <LoadingSpinner />;
+    const { content_type, objectUrl, original_filename } = viewDoc;
+    if (!objectUrl) return null;
 
     if (content_type === 'application/pdf') {
       return (
         <div className="doc-viewer">
           <iframe
-            src={download_url}
+            src={objectUrl}
             title={original_filename}
             className="doc-viewer__iframe"
           />
@@ -141,7 +202,7 @@ function DogDocumentsSection({ dogId, documents = [], onDocumentsChange }) {
       return (
         <div className="doc-viewer">
           <img
-            src={download_url}
+            src={objectUrl}
             alt={original_filename}
             className="doc-viewer__image"
           />
@@ -153,7 +214,7 @@ function DogDocumentsSection({ dogId, documents = [], onDocumentsChange }) {
     return (
       <div className="doc-viewer doc-viewer--fallback">
         <p>Preview is not available for this file type.</p>
-        <a href={download_url} target="_blank" rel="noopener noreferrer" className="btn btn-primary">
+        <a href={objectUrl} download={original_filename} className="btn btn-primary">
           Download File
         </a>
       </div>
@@ -249,7 +310,7 @@ function DogDocumentsSection({ dogId, documents = [], onDocumentsChange }) {
                     {/* View */}
                     <button
                       className="btn btn-outline btn-pill btn-sm"
-                      onClick={() => setViewDoc(doc)}
+                      onClick={() => handleView(doc)}
                       title="View"
                     >
                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -258,10 +319,8 @@ function DogDocumentsSection({ dogId, documents = [], onDocumentsChange }) {
                       </svg>
                     </button>
                     {/* Download */}
-                    <a
-                      href={doc.download_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                    <button
+                      onClick={() => handleDownload(doc)}
                       className="btn btn-outline btn-pill btn-sm"
                       title="Download"
                     >
@@ -270,7 +329,7 @@ function DogDocumentsSection({ dogId, documents = [], onDocumentsChange }) {
                         <polyline points="7 10 12 15 17 10" />
                         <line x1="12" y1="15" x2="12" y2="3" />
                       </svg>
-                    </a>
+                    </button>
                     {/* Delete */}
                     <button
                       className="btn btn-outline-danger btn-pill btn-sm"
@@ -302,7 +361,7 @@ function DogDocumentsSection({ dogId, documents = [], onDocumentsChange }) {
       {/* View Document Modal */}
       <Modal
         isOpen={!!viewDoc}
-        onClose={() => setViewDoc(null)}
+        onClose={closeViewer}
         title={viewDoc?.original_filename || 'View Document'}
       >
         {renderViewer()}

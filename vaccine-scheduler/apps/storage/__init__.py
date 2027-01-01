@@ -23,6 +23,10 @@ def get_file_url(file_field, request=None, prefer_public=False):
     if not file_field:
         return None
 
+    from .private import PrivateDocumentStorage, PrivateStorageError
+    if isinstance(file_field.storage, PrivateDocumentStorage):
+        raise PrivateStorageError('Documents must be accessed through the authenticated API.')
+
     if prefer_public:
         public_base_url = (
             getattr(settings, 'MEDIA_PUBLIC_URL', '')

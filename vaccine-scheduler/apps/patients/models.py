@@ -2,9 +2,11 @@
 Models for patient (dog) management.
 """
 import datetime
+import uuid
 from django.conf import settings
 from django.db import models
 
+from apps.storage.private import PrivateDocumentStorage
 from apps.storage.validators import validate_image_file, validate_document_file
 
 
@@ -195,8 +197,8 @@ class Dog(models.Model):
 
 
 def dog_document_upload_path(instance, filename):
-    """Upload documents to dogs/<dog_id>/documents/."""
-    return f'dogs/{instance.dog.id}/documents/{filename}'
+    """Use an opaque key, independent of owner or original filename."""
+    return f'private-documents/{uuid.uuid4().hex}'
 
 
 class DogDocument(models.Model):
@@ -209,8 +211,11 @@ class DogDocument(models.Model):
     )
     file = models.FileField(
         upload_to=dog_document_upload_path,
+        storage=PrivateDocumentStorage(),
+        max_length=160,
         validators=[validate_document_file],
     )
+    legacy_public_key = models.CharField(max_length=500, blank=True, default="", editable=False)
     original_filename = models.CharField(max_length=255)
     file_size = models.PositiveBigIntegerField()
     content_type = models.CharField(max_length=100)

@@ -163,6 +163,19 @@ R2_BUCKET_NAME = os.getenv('R2_BUCKET_NAME', '')
 R2_ENDPOINT_URL = os.getenv('R2_ENDPOINT_URL', '')
 R2_SIGNED_URL_EXPIRY = int(os.getenv('R2_SIGNED_URL_EXPIRY', '600'))
 
+# Isolated confidential document credentials (never fall back to public R2).
+R2_PRIVATE_BUCKET_NAME = os.getenv('R2_PRIVATE_BUCKET_NAME', '')
+R2_PRIVATE_ACCESS_KEY_ID = os.getenv('R2_PRIVATE_ACCESS_KEY_ID', '')
+R2_PRIVATE_SECRET_ACCESS_KEY = os.getenv('R2_PRIVATE_SECRET_ACCESS_KEY', '')
+R2_PRIVATE_ENDPOINT_URL = os.getenv('R2_PRIVATE_ENDPOINT_URL', '')
+
+# Read-only, temporary source credentials for migration commands only.
+R2_MIGRATION_SOURCE_BUCKET_NAME = os.getenv('R2_MIGRATION_SOURCE_BUCKET_NAME', '')
+R2_MIGRATION_SOURCE_ACCESS_KEY_ID = os.getenv('R2_MIGRATION_SOURCE_ACCESS_KEY_ID', '')
+R2_MIGRATION_SOURCE_SECRET_ACCESS_KEY = os.getenv('R2_MIGRATION_SOURCE_SECRET_ACCESS_KEY', '')
+R2_MIGRATION_SOURCE_ENDPOINT_URL = os.getenv('R2_MIGRATION_SOURCE_ENDPOINT_URL', '')
+
+
 if R2_ACCESS_KEY_ID and R2_ENDPOINT_URL:
     STORAGES = {
         "default": {
@@ -267,6 +280,10 @@ LOGGING = {
         'level': 'INFO',
     },
     'loggers': {
+        # HTTP/SDK debug logging can include signed query strings.
+        'urllib3': {'level': 'WARNING'},
+        'botocore': {'level': 'WARNING'},
+        'boto3': {'level': 'WARNING'},
         'django': {
             'handlers': ['console'],
             'level': 'INFO',

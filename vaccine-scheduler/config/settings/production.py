@@ -18,6 +18,8 @@ if not _secret_key or 'django-insecure' in _secret_key:
 SECRET_KEY = _secret_key
 
 DEBUG = False
+R2_EXPECTED_PRIVATE_BUCKET = "petvaxcalendar-private-prod"
+R2_EXPECTED_MIGRATION_SOURCE_BUCKET = "petvaxcalendar-prod"
 
 # Keep verbose application diagnostics out of deployed logs.
 from copy import deepcopy

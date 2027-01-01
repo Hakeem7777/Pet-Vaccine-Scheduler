@@ -14,6 +14,7 @@ from rest_framework.parsers import MultiPartParser, FormParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from apps.storage.private import PrivateStorageError
 from apps.subscriptions.permissions import HasActiveSubscription, has_pro_access
 from apps.vaccinations.models import VaccinationRecord
 from .models import Dog, DogDocument
@@ -148,13 +149,18 @@ class DogDocumentViewSet(viewsets.ModelViewSet):
         serializer.is_valid(raise_exception=True)
 
         uploaded_file = serializer.validated_data['document']
-        doc = DogDocument.objects.create(
-            dog=dog,
-            file=uploaded_file,
-            original_filename=uploaded_file.name[:255],
-            file_size=uploaded_file.size,
-            content_type=getattr(uploaded_file, 'content_type', 'application/octet-stream'),
-        )
+        try:
+            with transaction.atomic():
+                doc = DogDocument.objects.create(
+                    dog=dog,
+                    file=uploaded_file,
+                    original_filename=uploaded_file.name[:255],
+                    file_size=uploaded_file.size,
+                    content_type=getattr(uploaded_file, 'content_type', 'application/octet-stream'),
+                )
+        except PrivateStorageError:
+            return Response({'error': 'Private document storage unavailable.'},
+                            status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
         output_serializer = DogDocumentSerializer(doc, context=self.get_serializer_context())
         return Response(output_serializer.data, status=status.HTTP_201_CREATED)
@@ -201,7 +207,8 @@ def download_all_documents(request, dog_id):
         seen_names = {}
         for doc in docs:
             try:
-                data = doc.file.read()
+                with doc.file.open("rb") as stream:
+                    data = stream.read()
                 # Deduplicate filenames within the zip
                 # ZIP entries must not contain directory or traversal components.
                 name = doc.original_filename.replace('\\', '/').split('/')[-1]
@@ -214,8 +221,8 @@ def download_all_documents(request, dog_id):
                 else:
                     seen_names[name] = 0
                 zf.writestr(name, data)
-            except Exception:
-                continue
+            except (PrivateStorageError, OSError, ValueError):
+                return Response({"error": "A document is unavailable."}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
     buf.seek(0)
     response = HttpResponse(buf.read(), content_type='application/zip')
@@ -234,12 +241,13 @@ def download_document(request, dog_id, pk):
     safe_type = doc.content_type if doc.content_type in ALLOWED_DOCUMENT_TYPES else 'application/octet-stream'
     try:
         stream = doc.file.open('rb')
-    except (FileNotFoundError, ValueError):
+    except (PrivateStorageError, FileNotFoundError, ValueError):
         raise Http404('Document unavailable.')
     response = FileResponse(stream, content_type=safe_type,
                             as_attachment=safe_type == 'application/octet-stream',
                             filename=doc.original_filename)
     response['Cache-Control'] = 'private, no-store'
+    response['Referrer-Policy'] = 'no-referrer'
     response['X-Content-Type-Options'] = 'nosniff'
     response['X-Frame-Options'] = 'SAMEORIGIN'
     return response

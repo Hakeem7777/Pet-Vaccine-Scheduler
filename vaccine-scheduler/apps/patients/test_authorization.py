@@ -31,6 +31,12 @@ class AuthorizationTests(TestCase):
         })
         storage.enable()
         self.addCleanup(storage.disable)
+        # Synthetic isolated storage only; production never falls back locally.
+        from django.core.files.storage import FileSystemStorage
+        local = patch.object(DogDocument._meta.get_field('file'), 'storage',
+                             FileSystemStorage(location=self.tmp.name))
+        local.start()
+        self.addCleanup(local.stop)
         self.owner = User.objects.create_user(email='owner@example.test', username='Owner', password='Test!Password123')
         self.other = User.objects.create_user(email='other@example.test', username='Other', password='Test!Password123')
         self.dog = Dog.objects.create(owner=self.owner, name='Owner Dog', birth_date=date(2024, 1, 1))

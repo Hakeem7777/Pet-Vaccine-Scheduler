@@ -36,4 +36,9 @@ class DogDocumentAdmin(admin.ModelAdmin):
     list_display = ['original_filename', 'dog', 'content_type', 'file_size', 'uploaded_at']
     list_filter = ['content_type', 'uploaded_at']
     search_fields = ['original_filename', 'dog__name']
-    readonly_fields = ['uploaded_at']
+    readonly_fields = ['uploaded_at', 'original_filename', 'file_size', 'content_type', 'dog']
+    exclude = ['file', 'legacy_public_key']
+
+    def has_add_permission(self, request):
+        # Creation goes through the owner-scoped upload workflow.
+        return False

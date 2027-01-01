@@ -772,16 +772,18 @@ class DocumentExtractView(APIView):
                 has_active_sub = has_pro_access(request.user)
                 if has_active_sub and DogDocument.objects.filter(dog=dog).count() < 10:
                     uploaded_file.seek(0)
-                    DogDocument.objects.create(
-                        dog=dog,
-                        file=uploaded_file,
-                        original_filename=uploaded_file.name[:255],
-                        file_size=uploaded_file.size,
-                        content_type=getattr(uploaded_file, 'content_type', 'application/octet-stream'),
-                    )
+                    from django.db import transaction
+                    with transaction.atomic():
+                        DogDocument.objects.create(
+                            dog=dog,
+                            file=uploaded_file,
+                            original_filename=uploaded_file.name[:255],
+                            file_size=uploaded_file.size,
+                            content_type=getattr(uploaded_file, 'content_type', 'application/octet-stream'),
+                        )
                     document_saved = True
             except Exception:
-                logger.warning("Failed to save document to R2 during extraction", exc_info=True)
+                logger.warning("Failed to save private document during extraction")
 
             # Validate and serialize response
             response_serializer = DocumentExtractionResponseSerializer(

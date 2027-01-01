@@ -62,6 +62,16 @@ class R2MediaStorage(S3Boto3Storage):
 
         existing = FileHash.objects.filter(hash=file_hash).first()
         if existing:
+            # Legacy documents were deduplicated in this global table. Never
+            # reuse their keys for public assets (even after migration).
+            from django.db.models import Q
+            from apps.patients.models import DogDocument
+            if (existing.storage_path.startswith('private-documents/')
+                    or (existing.storage_path.startswith('dogs/') and '/documents/' in existing.storage_path)
+                    or DogDocument.objects.filter(
+                        Q(file=existing.storage_path) | Q(legacy_public_key=existing.storage_path)
+                    ).exists()):
+                return super()._save(name, content)
             # File already exists in R2 — bump reference count, reuse path
             FileHash.objects.filter(pk=existing.pk).update(
                 reference_count=existing.reference_count + 1

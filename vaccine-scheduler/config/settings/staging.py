@@ -14,6 +14,12 @@ if os.getenv('STRIPE_SECRET_KEY') and not os.environ['STRIPE_SECRET_KEY'].starts
     raise ImproperlyConfigured('Staging must use a Stripe test secret key.')
 if os.getenv('BREVO_API_KEY') or os.getenv('R2_ACCESS_KEY_ID'):
     raise ImproperlyConfigured('Production marketing and storage integrations must be disabled in staging.')
+# Only separate synthetic-data R2 buckets may be used on staging.
+R2_EXPECTED_PRIVATE_BUCKET = 'petvaxcalendar-private-staging'
+R2_EXPECTED_MIGRATION_SOURCE_BUCKET = 'petvaxcalendar-migration-staging'
+if (R2_PRIVATE_BUCKET_NAME and R2_PRIVATE_BUCKET_NAME != R2_EXPECTED_PRIVATE_BUCKET
+        or R2_MIGRATION_SOURCE_BUCKET_NAME and R2_MIGRATION_SOURCE_BUCKET_NAME != R2_EXPECTED_MIGRATION_SOURCE_BUCKET):
+    raise ImproperlyConfigured('Use isolated staging document buckets.')
 if not os.getenv('ALLOWED_HOSTS') or not os.getenv('FRONTEND_URL'):
     raise ImproperlyConfigured('Set the staging hostname and frontend URL explicitly.')
 
