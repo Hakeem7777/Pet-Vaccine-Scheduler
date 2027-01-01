@@ -40,6 +40,7 @@ LLM_PROVIDER = os.getenv("LLM_PROVIDER", "gemini")  # "gemini" or "openai"
 
 # LLM Configuration
 LLM_MODEL = os.getenv("LLM_MODEL", "")  # Empty means use provider default
+LLM_VISION_MODEL = os.getenv("LLM_VISION_MODEL", "").strip()  # Independent document extraction model
 LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0.3"))
 
 # Default models per provider
@@ -49,7 +50,7 @@ DEFAULT_CHAT_MODELS = {
 }
 
 DEFAULT_VISION_MODELS = {
-    "gemini": "gemini-2.0-flash",
+    "gemini": "gemini-3.6-flash",
     "openai": "gpt-4o-2024-08-06"
 }
 

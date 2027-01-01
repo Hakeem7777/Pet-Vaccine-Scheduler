@@ -187,8 +187,16 @@ class DocumentExtractionService:
         }
         return mime_types.get(ext, 'application/octet-stream')
 
-    def _parse_response(self, response_text: str) -> Dict[str, Any]:
+    def _parse_response(self, response_text: str | list) -> Dict[str, Any]:
         """Parse the LLM response into structured data."""
+        # Newer vision models may return text and reasoning in separate blocks.
+        if isinstance(response_text, list):
+            response_text = "".join(
+                block if isinstance(block, str) else block.get("text", "")
+                for block in response_text
+                if isinstance(block, str) or (isinstance(block, dict)
+                    and block.get("type") == "text" and not block.get("thought"))
+            )
         text = response_text.strip()
         if text.startswith('```json'):
             text = text[7:]

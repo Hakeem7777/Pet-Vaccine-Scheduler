@@ -12,6 +12,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from core.config import (
     LLM_PROVIDER,
     LLM_MODEL,
+    LLM_VISION_MODEL,
     LLM_TEMPERATURE,
     LLM_TIMEOUT,
     DEFAULT_CHAT_MODELS,
@@ -89,7 +90,7 @@ class LLMProviderFactory:
 
         Args:
             provider: "gemini" or "openai". Defaults to LLM_PROVIDER env var.
-            model: Model name. Defaults to provider's vision model.
+            model: Model name. Defaults to LLM_VISION_MODEL or provider's vision model.
             temperature: Model temperature. Defaults to 0.1 for precision.
             **kwargs: Additional model-specific parameters.
 
@@ -97,7 +98,9 @@ class LLMProviderFactory:
             Vision-capable LLM instance.
         """
         provider = provider or LLM_PROVIDER
-        model = model or DEFAULT_VISION_MODELS.get(provider)
+        model = model or LLM_VISION_MODEL or DEFAULT_VISION_MODELS.get(provider)
+        if LLM_VISION_MODEL and not LLMProviderFactory._model_matches_provider(model, provider):
+            raise ValueError("Document extraction model does not match the configured AI provider.")
 
         if provider == "openai":
             return LLMProviderFactory._create_openai_llm(model, temperature, **kwargs)
