@@ -6,6 +6,7 @@ import datetime
 from decimal import Decimal
 from typing import Optional, Dict
 from django.shortcuts import get_object_or_404
+from django.db import transaction
 from rest_framework import status
 from rest_framework.parsers import MultiPartParser, FormParser
 from rest_framework.permissions import IsAuthenticated
@@ -100,7 +101,25 @@ Do not include any explanation, just the vaccine_id or NONE."""
             response = llm.invoke(prompt)
             if user:
                 log_token_usage(user, 'vaccine_match', response)
-            matched_id = response.content.strip().upper()
+            # Gemini can return a list of text and reasoning blocks instead of a string.
+            content = response.content
+            if isinstance(content, list):
+                content = "".join(
+                    block if isinstance(block, str) else block["text"]
+                    for block in content
+                    if isinstance(block, str) or (
+                        isinstance(block, dict)
+                        and block.get("type") == "text"
+                        and not block.get("thought")
+                        and isinstance(block.get("text"), str)
+                    )
+                )
+            matched_id = content.strip().upper() if isinstance(content, str) else ""
+
+            # An empty answer must never fall through to the partial ID matcher.
+            if not matched_id:
+                logger.warning("AI vaccine matching returned no usable text")
+                return None
 
             if matched_id == "NONE":
                 self._cache[cache_key] = None
@@ -1014,6 +1033,7 @@ class ApplyExtractionView(APIView):
     permission_classes = [IsAuthenticated]
     throttle_classes = [AIRateThrottle]
 
+    @transaction.atomic
     def post(self, request, dog_id: int):
         """
         Apply user-selected extracted data to update dog and add vaccinations.

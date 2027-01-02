@@ -43,3 +43,50 @@ class VisionProviderTests(TestCase):
     def test_existing_string_response(self):
         self.assertEqual(DocumentExtractionService()._parse_response('{"vaccinations": []}'),
                          {"vaccinations": []})
+
+
+class VaccineMatchingResponseTests(TestCase):
+    """Regression coverage for Gemini returning structured chat content."""
+
+    def setUp(self):
+        from apps.ai_analysis.views import VaccineMatcherAI
+        self.matcher = VaccineMatcherAI()
+        self.matcher._cache.clear()
+        self.addCleanup(self.matcher._cache.clear)
+
+    def match(self, content):
+        from types import SimpleNamespace
+        from apps.ai_analysis import views
+        vaccine = SimpleNamespace(vaccine_id="rabies", name="Rabies")
+        with patch.object(views, "Vaccine") as model, patch.object(views, "get_llm") as llm:
+            model.objects.filter.return_value.values.return_value = [
+                {"vaccine_id": "rabies", "name": "Rabies"}
+            ]
+            model.objects.get.return_value = vaccine
+            llm.return_value.invoke.return_value = SimpleNamespace(content=content)
+            result = self.matcher.match_vaccine("Rabies")
+            if result is None:
+                model.objects.get.assert_not_called()
+            else:
+                model.objects.get.assert_called_once_with(vaccine_id="rabies", is_active=True)
+            return result
+
+    def test_string_response(self):
+        self.assertEqual(self.match("rabies").vaccine_id, "rabies")
+
+    def test_structured_response_ignores_reasoning(self):
+        result = self.match([
+            {"type": "reasoning", "reasoning": "ignore"},
+            {"type": "text", "text": "wrong", "thought": True},
+            {"type": "text", "text": "rabies"},
+        ])
+        self.assertEqual(result.vaccine_id, "rabies")
+
+    def test_no_match_is_not_a_vaccination(self):
+        self.assertIsNone(self.match([{"type": "text", "text": "NONE"}]))
+
+    def test_empty_or_non_text_response_never_matches_first_vaccine(self):
+        for content in ([], [{"type": "reasoning", "reasoning": "ignore"}],
+                        [{"type": "text", "text": None}], "", None):
+            with self.subTest(content=content):
+                self.assertIsNone(self.match(content))

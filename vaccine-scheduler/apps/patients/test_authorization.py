@@ -83,6 +83,20 @@ class AuthorizationTests(TestCase):
             self.assertEqual(client.post(f'/api/dogs/{self.dog.pk}/{suffix}', {}, format='json').status_code, 404)
         self.assertEqual(client.get(f'/api/dogs/{self.dog.pk}/schedule/history-analysis/').status_code, 404)
 
+    def test_apply_extraction_rolls_back_profile_on_match_failure(self):
+        client = self.client_for(self.owner)
+        with patch('apps.ai_analysis.views.vaccine_matcher_ai.match_vaccine',
+                   side_effect=RuntimeError('synthetic provider failure')):
+            with self.assertRaises(RuntimeError):
+                client.post(f'/api/dogs/{self.dog.pk}/apply-extraction/', {
+                    'dog_info': {'name': 'Changed'},
+                    'vaccinations': [{'vaccine_name': 'Test Vaccine',
+                                      'date_administered': '2025-02-01'}],
+                }, format='json')
+        self.dog.refresh_from_db()
+        self.assertEqual(self.dog.name, 'Owner Dog')
+        self.assertEqual(VaccinationRecord.objects.filter(dog=self.dog).count(), 1)
+
     def test_document_metadata_and_file_access_reject_foreign_user_even_if_paid(self):
         self.pro(self.other)
         client = self.client_for(self.other)
